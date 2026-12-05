@@ -1,0 +1,888 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#172b26">
+  <meta name="description" content="AccountMoneyPlanner — Plan Smart. Save Better. Grow Bigger.">
+  <link rel="manifest" href="manifest.json">
+  <title>AccountMoneyPlanner — Plan Smart. Save Better. Grow Bigger.</title>
+  <style>
+    :root {
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #20312b;
+      background: #f4f6f3;
+      --pine: #172b26;
+      --pine2: #203b32;
+      --green: #29865e;
+      --mint: #e8f3ed;
+      --coral: #d96d61;
+      --gold: #d9ae58;
+      --ink: #20312b;
+      --muted: #6f7d76;
+      --line: #e2e8e3;
+      --white: #fff;
+      --shadow: 0 8px 24px #13251d0b;
+      --r: 16px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; font-size: 13px; }
+    .app-shell { min-height: 100vh; display: grid; grid-template-columns: 295px minmax(0, 1fr); }
+    .sidebar {
+      height: 100vh;
+      position: sticky;
+      top: 0;
+      background: var(--pine);
+      color: #eaf2ed;
+      padding: 16px 14px;
+      display: flex;
+      flex-direction: column;
+      z-index: 45;
+      transition: transform 0.22s ease;
+    }
+    .drawer-backdrop { display: none; position: fixed; inset: 0; background: rgba(12, 22, 18, 0.52); z-index: 40; }
+    .drawer-backdrop.open { display: block; }
+    .brand-logo-wrap { padding: 4px 6px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin-bottom: 10px; }
+    .brand-logo-frame { background: #f4f6f3; border-radius: 12px; padding: 6px 8px; display: flex; align-items: center; justify-content: flex-start; overflow: hidden; }
+    .brand-logo-frame img { display: block; width: 100%; max-width: 242px; height: auto; object-fit: contain; }
+    .navlabel { font-size: 10px; color: #91a59a; text-transform: uppercase; letter-spacing: .11em; padding: 6px 11px; }
+    .sidenav { display: grid; gap: 3px; overflow-y: auto; max-height: calc(100vh - 230px); }
+    .sidenav a { color: #b9c8c0; text-decoration: none; border-radius: 10px; padding: 10px 11px; display: flex; gap: 11px; align-items: center; font-size: 13px; }
+    .sidenav a:hover, .sidenav a.active { background: #ffffff16; color: #fff; }
+    .sidenav a.active { box-shadow: inset 3px 0 #70c49a; font-weight: 700; }
+    .navico { width: 18px; text-align: center; font-size: 15px; flex: none; }
+    .nav-sub { display: none; padding: 2px 0 6px 20px; gap: 3px; }
+    .nav-sub.expanded { display: grid; }
+    .nav-arrow { margin-left: auto; font-size: 10px; transition: transform .15s; }
+    .sidenav a.expanded .nav-arrow { transform: rotate(180deg); }
+    .account-nav-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; width: 100%; border: 0; background: transparent; color: #c6d5cd; text-align: left; font: inherit; font-size: 11.5px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+    .account-nav-row:hover { background: #ffffff14; color: #fff; }
+    .account-nav-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .account-nav-balance { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 11px; }
+    .sidebottom { margin-top: auto; border-top: 1px solid #ffffff18; padding-top: 12px; }
+    .localnote { font-size: 10px; color: #91a59a; line-height: 1.5; padding: 8px 6px 0; }
+    .workspace { min-width: 0; }
+    .topbar { min-height: 68px; padding: 8px 26px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #f9faf8; position: sticky; top: 0; z-index: 25; }
+    .top-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .flapper-btn { display: none; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+    .site-header-brand strong { display: block; font-size: 18px; letter-spacing: -0.02em; color: var(--pine); line-height: 1.15; }
+    .site-header-brand small { display: block; font-size: 11.5px; color: var(--green); font-weight: 650; margin-top: 2px; }
+    .topactions { display: flex; gap: 8px; align-items: center; }
+    .btn { border: 0; border-radius: 10px; background: var(--green); color: #fff; padding: 9px 14px; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+    .btn:hover { filter: brightness(.95); }
+    .btn:disabled { opacity: .45; cursor: default; }
+    .btn.alt { background: #e8eee9; color: var(--pine); }
+    .btn.danger { background: #fbeae8; color: #b9463a; }
+    .btn.small { padding: 6px 9px; font-size: 11px; border-radius: 8px; }
+    .eye-btn { border: 1px solid var(--line); background: #fff; color: var(--pine); border-radius: 9px; width: 30px; height: 30px; display: inline-grid; place-items: center; cursor: pointer; padding: 0; flex: none; }
+    .eye-btn:hover { background: var(--mint); }
+    .eye-btn.dark { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.18); color: #eaf2ed; width: 25px; height: 25px; border-radius: 7px; }
+    .content { max-width: 1440px; margin: 0 auto; padding: 22px 26px 84px; }
+    .section { display: none; scroll-margin-top: 20px; margin-bottom: 28px; }
+    .section.view-active { display: block; }
+    .pagehead { display: flex; justify-content: space-between; align-items: end; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
+    .pagehead h1 { font-size: 22px; letter-spacing: -.5px; margin: 0; }
+    .pagehead p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .muted { color: var(--muted); font-size: 11px; }
+    .grid { display: grid; gap: 14px; }
+    .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; }
+    .card { background: var(--white); border: 1px solid var(--line); border-radius: var(--r); padding: 17px; box-shadow: var(--shadow); min-width: 0; }
+    .stat { position: relative; overflow: hidden; }
+    .stat:after { content: ""; position: absolute; right: -21px; top: -28px; width: 76px; height: 76px; border-radius: 50%; background: #eff5f0; }
+    .stat-label { position: relative; z-index: 1; color: var(--muted); font-size: 11px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .stat-value { position: relative; z-index: 1; font-size: 20px; letter-spacing: -.4px; font-weight: 730; margin-top: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    .stat-foot { font-size: 10.5px; color: var(--muted); margin-top: 4px; }
+    .stat.income .stat-value { color: var(--green); }
+    .stat.expenses .stat-value { color: var(--coral); }
+    .stat.net .stat-value { color: var(--pine2); }
+    .cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+    .cardhead h2 { font-size: 14.5px; margin: 0; }
+
+    .dashboard-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+    .dashboard-full { display: block; margin-top: 14px; }
+    .chart-card { min-height: 265px; }
+    .chart-wrap { position: relative; width: 100%; height: 210px; }
+    .chart-wrap canvas { width: 100%; height: 100%; display: block; }
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin-top: 8px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 3px; margin-right: 5px; }
+    .donut-layout { display: grid; grid-template-columns: minmax(115px, 150px) minmax(0, 1fr); align-items: center; gap: 14px; min-height: 195px; }
+    .donut-layout canvas { width: 100%; max-width: 150px; height: auto; aspect-ratio: 1; }
+    .donut-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #f0f2f0; font-size: 11px; }
+    .donut-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .donut-row b { white-space: nowrap; font-size: 10.5px; }
+
+    .accounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+    .account { border: 1px solid var(--line); border-radius: 12px; padding: 13px; background: #fff; }
+    .account.no-acc-box { border-style: dashed; background: #fcfaf4; }
+    .account-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .account-name { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tag { font-size: 10px; color: #47685a; background: #edf4ef; padding: 3px 8px; border-radius: 20px; white-space: nowrap; font-weight: 600; }
+    .account-bal { font-size: 18px; font-weight: 720; margin-top: 9px; font-variant-numeric: tabular-nums; }
+    .account-controls { margin-top: 9px; display: flex; gap: 6px; }
+    .dashboard-account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; }
+    .dashboard-account-row { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+    .dashboard-account-row b { display: block; font-size: 12.5px; }
+    .dashboard-account-row small { display: block; color: var(--muted); font-size: 10.5px; margin-top: 2px; }
+    .dashboard-account-row strong { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13.5px; }
+
+    .list { display: grid; }
+    .row { padding: 10px 4px; border-bottom: 1px solid #edf0ed; display: flex; align-items: center; gap: 9px; }
+    .row:last-child { border-bottom: 0; }
+    .rowmain { min-width: 0; flex: 1; }
+    .rowtitle { font-size: 12.5px; font-weight: 680; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rowsub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .amount { font-size: 12.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .in { color: var(--green); }
+    .out { color: var(--coral); }
+    .bubble { width: 29px; height: 29px; flex: none; border-radius: 9px; display: grid; place-items: center; background: #edf4ef; color: var(--green); font-size: 13px; }
+    .iou { cursor: pointer; }
+    .iou:hover { background: #f7f9f7; }
+
+    .tx-list-day { margin: 8px 0 16px; }
+    .tx-day-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 6px; color: #293c33; font-size: 12.5px; background: #f1f5f2; border-radius: 8px; }
+    .tx-day-head span { display: flex; gap: 14px; font-size: 12px; font-weight: 650; }
+    .tx-day-head i { font-style: normal; white-space: nowrap; }
+    .tx-list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 9px; align-items: center; padding: 10px 6px; border-bottom: 1px solid var(--line); cursor: pointer; }
+    .tx-list-row:hover { background: #f8fbf9; }
+    .tx-list-row.has-sequence { grid-template-columns: 34px minmax(0, 1fr) auto auto; }
+    .tx-list-row.tx-iou-row { background: #fff8f7; border-left: 3px solid #d96d61; }
+    .tx-list-row.tx-untagged-row { background: #fffdf5; border-left: 3px solid #d9ae58; }
+    .tx-list-row.tx-uncat-row { background: #f6f8ff; border-left: 3px solid #6c7ce0; }
+    .tx-sequence { color: var(--muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+    .tx-list-main { min-width: 0; }
+    .tx-list-main b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+    .tx-list-main .muted { font-size: 11px; margin-top: 3px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .tx-amount { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .tx-amount.transfer { color: #7e52c4; }
+    .tx-actions { display: flex; gap: 5px; }
+    .badge-cat { background: #e6f4ee; color: #1b6948; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 650; }
+    .badge-uncat { background: #eef1ff; color: #4758b8; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 650; border: 1px solid #c9d2ff; }
+    .badge-tag { background: #e8eefc; color: #3652b3; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 650; }
+    .badge-untagged { background: #fef3d6; color: #9c6b12; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 650; border: 1px solid #f0d28a; }
+    .badge-iou { background: #fde8e6; color: #b9463a; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 650; }
+
+    .tx-inline-editor { grid-column: 1 / -1; background: #f6faf7; border: 1px solid #cfe0d6; border-radius: 12px; padding: 13px; margin-top: 6px; cursor: default; }
+    .tx-inline-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .tx-inline-grid .span-2 { grid-column: span 2; }
+    .tx-inline-grid .span-4 { grid-column: 1 / -1; }
+
+    .report-tools, .toolbar { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .toolbar { align-items: center; }
+    .toolbar input { flex: 1; min-width: 150px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 10.5px; color: var(--muted); font-weight: 650; }
+    .field select, .field input, .toolbar input, .toolbar select { border: 1px solid #dce4dd; background: #fff; border-radius: 9px; padding: 8px 10px; font: inherit; font-size: 12px; color: var(--ink); }
+    .custom-dates { display: none; gap: 8px; }
+    .custom-dates.show { display: flex; }
+    .transaction-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
+    .report-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 14px 0; }
+    .report-grid { grid-template-columns: minmax(0, 1.3fr) minmax(290px, 1fr); }
+    .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .rep-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .rep-table th, .rep-table td { padding: 8px 9px; border-bottom: 1px solid #eef2ef; text-align: left; }
+    .rep-table th { font-size: 10.5px; color: var(--muted); text-transform: uppercase; background: #f8faf9; }
+    .rep-table td.num, .rep-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .guide-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .guide-grid h2 { font-size: 14px; margin: 0 0 7px; }
+    .guide-grid p { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 0; }
+    .section-title { font-size: 12.5px; font-weight: 700; margin: 18px 0 8px; }
+    .empty { padding: 14px 2px; color: var(--muted); font-size: 12px; }
+    .footer { font-size: 11px; color: var(--muted); text-align: center; padding: 12px; }
+
+    /* In-app Web Popups (never browser alert/confirm/prompt) */
+    .modal { display: none; position: fixed; inset: 0; background: rgba(16, 26, 22, 0.56); backdrop-filter: blur(3px); align-items: center; justify-content: center; padding: 14px; z-index: 60; }
+    .modal.open { display: flex; }
+    .dialog { background: white; padding: 20px; border-radius: 16px; width: min(560px, 100%); max-height: 90vh; overflow: auto; box-shadow: 0 25px 80px rgba(0, 0, 0, 0.22); }
+    .dialog.wide { width: min(1080px, 100%); }
+    .dialog.compact { width: min(440px, 100%); }
+    .dialog h2 { font-size: 17px; margin: 0 0 14px; color: var(--pine); }
+    .form { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+    .form .field.full { grid-column: 1 / -1; }
+    .form label { font-size: 10.5px; color: #606d66; font-weight: 680; }
+    .form input, .form select { border: 1px solid #dce4dd; border-radius: 9px; padding: 9px 10px; font: inherit; font-size: 12px; }
+    .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+    .tabs button { flex: 1; justify-content: center; }
+    .note { background: #f1f5f1; color: #596860; padding: 10px; border-radius: 10px; font-size: 11px; line-height: 1.5; }
+    .close { float: right; border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+    .suggestions { display: grid; gap: 3px; margin-top: 4px; max-height: 185px; overflow: auto; }
+    .suggestion { display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 7px 9px; text-align: left; color: var(--ink); cursor: pointer; font: inherit; }
+    .suggestion:hover { background: var(--mint); }
+    .suggestion b { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .suggestion span { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+
+    .multi-tag-box { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; max-height: 180px; overflow: auto; border: 1px solid #dce4dd; border-radius: 10px; padding: 8px; background: #fafcfb; }
+    .multi-tag-item { display: flex; align-items: center; gap: 7px; font-size: 11.5px; padding: 4px 6px; border-radius: 7px; cursor: pointer; }
+    .multi-tag-item:hover { background: var(--mint); }
+    .multi-tag-item input { width: auto; margin: 0; }
+
+    .bulk-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+    .bulk-table { width: 100%; border-collapse: collapse; min-width: 940px; }
+    .bulk-table th, .bulk-table td { padding: 6px; border-bottom: 1px solid var(--line); text-align: left; font-size: 11px; }
+    .bulk-table th { background: #f5f8f6; color: var(--muted); font-weight: 700; }
+    .bulk-table input, .bulk-table select { width: 100%; border: 1px solid #d8e1db; border-radius: 7px; padding: 6px; font: inherit; font-size: 11.5px; }
+
+
+    .lock-overlay { display: none; position: fixed; inset: 0; background: #13251f; color: #eef5f1; z-index: 95; align-items: center; justify-content: center; padding: 20px; }
+    .lock-overlay.open { display: flex; }
+    .lock-box { width: min(400px, 100%); background: #1b322b; border: 1px solid rgba(255,255,255,0.14); border-radius: 18px; padding: 24px; box-shadow: 0 24px 70px rgba(0,0,0,0.45); }
+    .lock-box h2 { margin: 0 0 6px; font-size: 18px; color: #fff; }
+    .lock-box p { margin: 0 0 14px; font-size: 12px; color: #b7c9c0; line-height: 1.5; }
+    .lock-box input { width: 100%; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08); color: #fff; border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 13px; margin-bottom: 10px; }
+    .lock-credit { font-size: 10.5px; color: #90a89d; margin-top: 12px; text-align: center; }
+
+    .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #18251f; color: white; padding: 11px 16px; border-radius: 10px; font-size: 12px; display: none; z-index: 80; }
+    .toast.on { display: block; }
+    .mobile-nav { display: none; }
+
+    @media (max-width: 1120px) {
+      .app-shell { grid-template-columns: 260px minmax(0, 1fr); }
+      .stats, .report-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .accounts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .report-grid, .two, .dashboard-pair, .guide-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 760px) {
+      .app-shell { display: block; }
+      .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 280px; transform: translateX(-100%); }
+      .sidebar.open { transform: translateX(0); }
+      .flapper-btn { display: inline-flex; }
+      .topbar { height: 60px; padding: 0 14px; }
+      .site-header-brand strong { font-size: 15px; }
+      .site-header-brand small { font-size: 10px; }
+      .content { padding: 18px 13px 96px; }
+      .accounts, .dashboard-account-grid, .form, .tx-inline-grid, .multi-tag-box { grid-template-columns: 1fr; }
+      .tx-inline-grid .span-2, .tx-inline-grid .span-4 { grid-column: auto; }
+      .tx-list-row { grid-template-columns: minmax(0, 1fr) auto; }
+      .tx-list-row.has-sequence { grid-template-columns: 26px minmax(0, 1fr) auto; }
+      .tx-actions { grid-column: 1 / -1; justify-content: flex-end; }
+      .mobile-nav { display: flex; position: fixed; bottom: 0; left: 0; right: 0; z-index: 25; justify-content: space-around; background: #fffffff2; border-top: 1px solid var(--line); padding: 7px 5px max(7px, env(safe-area-inset-bottom)); backdrop-filter: blur(12px); }
+      .mobile-nav button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 10px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 8px; cursor: pointer; }
+      .mobile-nav b { font-size: 16px; font-weight: 500; }
+      .mobile-nav .active { color: var(--green); font-weight: 700; }
+    }
+    @media print {
+      .sidebar, .topbar, .mobile-nav, .btn, .eye-btn, .toolbar, .transaction-pager { display: none !important; }
+      .app-shell { display: block; }
+      .content { padding: 0; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-logo-wrap">
+        <div class="brand-logo-frame">
+          <img src="amp-logo.png" alt="AMP">
+        </div>
+      </div>
+      <div class="navlabel">Workspace</div>
+      <nav class="sidenav">
+        <a class="active" href="#overview" data-view="overview"><span class="navico">⌂</span>Dashboard</a>
+        <a href="#reportsSection" data-view="reportsSection"><span class="navico">▥</span>Reports &amp; Insights</a>
+        <a href="#accountsSection" data-view="accountsSection" data-menu="accountMenu" class="expanded">
+          <span class="navico">▣</span>Accounts
+          <button type="button" class="eye-btn dark js-eye-toggle" title="Show/hide account balances" aria-label="Toggle account balances" style="margin-left:auto"></button>
+          <span class="nav-arrow" style="margin-left:4px">⌄</span>
+        </a>
+        <div class="nav-sub expanded" id="accountMenu"></div>
+        <a href="#transactionsSection" data-view="transactionsSection"><span class="navico">↕</span>Transactions</a>
+        <a href="#remindersSection" data-view="remindersSection"><span class="navico">◷</span>Reminders</a>
+        <a href="#iousSection" data-view="iousSection"><span class="navico">↔</span>IOUs &amp; Loans</a>
+        <a href="#tagsSection" data-view="tagsSection"><span class="navico">#</span>Tags &amp; Categories</a>
+        <a href="#rulesSection" data-view="rulesSection"><span class="navico">⚑</span>Rules</a>
+        <a href="#settingsSection" data-view="settingsSection"><span class="navico">⚙</span>Settings</a>
+        <a href="#guideSection" data-view="guideSection"><span class="navico">?</span>How To Use</a>
+      </nav>
+      <div class="sidebottom">
+        <button class="btn alt" style="width:100%;justify-content:center" id="sideData">Backup &amp; Google Drive</button>
+        <div class="localnote">Private by default<br>Local copy + encrypted Drive sync</div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="top-left">
+          <button type="button" class="flapper-btn" id="menuFlapperBtn" aria-label="Open menu">☰ Menu</button>
+          <div class="site-header-brand">
+            <strong>AccountMoneyPlanner</strong>
+            <small>Plan Smart. Save Better. Grow Bigger.</small>
+          </div>
+        </div>
+        <div class="topactions">
+          <button class="btn alt" id="lockAppBtn" title="Lock application screen">🔒 Lock</button>
+          <button class="btn alt" id="data">Backup &amp; Google Drive</button>
+          <button class="btn" data-open="transaction">＋ Add Transaction</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- DASHBOARD -->
+        <section class="section view-active" id="overview">
+          <div class="pagehead">
+            <div>
+              <h1>Dashboard</h1>
+              <p>Your balances, cash flow, weekly &amp; 12-month trends, top categories, IOUs, and activity.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn alt small" id="exportDashHtmlBtn">Export HTML</button>
+              <button class="btn alt small" id="exportDashPdfBtn">Export PDF</button>
+            </div>
+          </div>
+
+          <div class="grid stats">
+            <div class="card stat">
+              <div class="stat-label"><span>Net Worth (Active)</span><button type="button" class="eye-btn js-eye-toggle" title="Show/hide account balances"></button></div>
+              <div class="stat-value" id="total">••••••</div>
+              <div class="stat-foot">Active Accounts Only</div>
+            </div>
+            <div class="card stat income"><div class="stat-label">Income This Month</div><div class="stat-value" id="income">₹0</div><div class="stat-foot">Transfers &amp; IOU settlements excluded</div></div>
+            <div class="card stat expenses"><div class="stat-label">Expenses This Month</div><div class="stat-value" id="expense">₹0</div><div class="stat-foot">Refunds reduce expenses</div></div>
+            <div class="card stat net"><div class="stat-label">Net Cash Flow</div><div class="stat-value" id="net">₹0</div><div class="stat-foot">Income minus expenses</div></div>
+          </div>
+
+          <div class="card" style="margin-bottom:14px">
+            <div class="cardhead">
+              <div style="display:flex;align-items:center;gap:8px"><h2>Active Accounts Summary</h2><button type="button" class="eye-btn js-eye-toggle" title="Show/hide account balances"></button></div>
+              <button class="btn alt small" data-view="accountsSection">Manage Accounts</button>
+            </div>
+            <div id="dashboardAccounts" class="dashboard-account-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="report-tools" style="margin-bottom:0">
+              <div class="field">
+                <label>Dashboard Period</label>
+                <select id="dashboardPreset">
+                  <option value="last-7-days">Last 7 days</option>
+                  <option value="last-week">Last week</option>
+                  <option value="recent" selected>Last 30 days</option>
+                  <option value="last-month">Last month</option>
+                  <option value="last-3-months">Last 3 months</option>
+                  <option value="last-3-calendar-months">Last 3 calendar months</option>
+                  <option value="month">This calendar month</option>
+                  <option value="quarter">This calendar quarter</option>
+                  <option value="6-months">Last 6 months</option>
+                  <option value="12-months">Last 12 Months</option>
+                  <option value="custom">Custom Dates</option>
+                </select>
+              </div>
+              <div class="field"><label>Currency</label><select id="dashboardCurrency"></select></div>
+              <div class="custom-dates" id="dashboardCustomDates">
+                <div class="field"><label>From</label><input id="dashboardFrom" type="date"></div>
+                <div class="field"><label>To</label><input id="dashboardTo" type="date"></div>
+              </div>
+              <button class="btn" id="applyDashboard">Apply Filter</button>
+              <span class="tag" id="dashboardRangeLabel"></span>
+            </div>
+          </div>
+
+          <div class="grid stats" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:14px">
+            <div class="card stat income"><div class="stat-label">Income In Selected Period</div><div class="stat-value" id="selectedIncome">₹0</div></div>
+            <div class="card stat expenses"><div class="stat-label">Expenses In Selected Period</div><div class="stat-value" id="selectedExpenses">₹0</div></div>
+            <div class="card stat net"><div class="stat-label">Net Saving / Cash Flow</div><div class="stat-value" id="selectedNet">₹0</div></div>
+          </div>
+
+          <div class="dashboard-pair">
+            <div class="card chart-card">
+              <div class="cardhead"><h2 id="weekChartTitle">Income And Expenses · This Week</h2></div>
+              <div class="chart-wrap"><canvas id="dashboardWeekChart"></canvas></div>
+              <div class="legend"><span><i class="dot" style="background:#29865e"></i>Income</span><span><i class="dot" style="background:#d96d61"></i>Expenses</span></div>
+            </div>
+            <div class="card chart-card">
+              <div class="cardhead"><h2>Trend In Selected Period</h2><span class="muted" id="dashboardPeriodCaption"></span></div>
+              <div class="chart-wrap"><canvas id="dashboardPeriodChart"></canvas></div>
+              <div class="legend"><span><i class="dot" style="background:#29865e"></i>Income</span><span><i class="dot" style="background:#d96d61"></i>Expenses</span></div>
+            </div>
+          </div>
+
+          <div class="dashboard-full">
+            <div class="card chart-card">
+              <div class="cardhead"><h2>Last 12 Months</h2></div>
+              <div class="chart-wrap"><canvas id="dashboardYearChart"></canvas></div>
+              <div class="legend"><span><i class="dot" style="background:#29865e"></i>Income</span><span><i class="dot" style="background:#d96d61"></i>Expenses</span></div>
+            </div>
+          </div>
+
+          <div class="dashboard-pair">
+            <div class="card chart-card">
+              <div class="cardhead"><h2>Top 5 Expenses</h2><span class="muted">Selected period</span></div>
+              <div class="donut-layout"><canvas id="dashboardExpenseDonut"></canvas><div id="dashboardExpenseTop"></div></div>
+            </div>
+            <div class="card chart-card">
+              <div class="cardhead"><h2>Top 5 Income</h2><span class="muted">Selected period</span></div>
+              <div class="donut-layout"><canvas id="dashboardIncomeDonut"></canvas><div id="dashboardIncomeTop"></div></div>
+            </div>
+          </div>
+
+          <div class="dashboard-pair">
+            <div class="card chart-card">
+              <div class="cardhead"><h2>Expense Timeline · This Month Vs Last Year</h2><span class="muted" id="dashboardYoYLabel"></span></div>
+              <div class="chart-wrap"><canvas id="dashboardYoYChart"></canvas></div>
+              <div class="legend"><span><i class="dot" style="background:#29865e"></i>Current month</span><span><i class="dot" style="background:#d96d61"></i>Same month last year</span></div>
+            </div>
+            <div class="card chart-card">
+              <div class="cardhead"><h2>Top 5 Open IOUs</h2><button class="btn alt small" data-view="iousSection">View All</button></div>
+              <div id="iouTop" class="list"></div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:14px">
+            <div class="cardhead">
+              <h2>Transactions In Selected Period</h2>
+              <div style="display:flex;gap:8px;align-items:center">
+                <select id="dashPageSize" aria-label="Dashboard rows per page" style="border:1px solid #dce4dd;border-radius:8px;padding:6px 8px;font-size:11px">
+                  <option value="50">50 / page</option>
+                  <option value="100" selected>100 / page</option>
+                  <option value="150">150 / page</option>
+                  <option value="200">200 / page</option>
+                </select>
+                <span class="muted" id="dashboardTransactionCount"></span>
+              </div>
+            </div>
+            <div class="transaction-pager" id="dashPagerTop"></div>
+            <div id="dashboardTransactions" class="list"></div>
+            <div class="transaction-pager" id="dashPagerBottom"></div>
+          </div>
+        </section>
+
+        <!-- REPORTS & INSIGHTS -->
+        <section class="section" id="reportsSection">
+          <div class="pagehead">
+            <div>
+              <h1>Reports &amp; Insights</h1>
+              <p>Toggle graphs between Expenses (default) and Income, hover charts for tooltips, inspect Category &amp; Tag usage %, and export HTML or PDF.</p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <span class="tag" id="reportPeriodLabel"></span>
+              <button class="btn alt" id="exportReportHtml">Export HTML</button>
+              <button class="btn" id="exportReportPdf">Export PDF</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="report-tools" style="margin-bottom:0">
+              <div class="field">
+                <label>Date Range</label>
+                <select id="rangePreset">
+                  <option value="last-7-days">Last 7 days</option>
+                  <option value="last-week">Last week</option>
+                  <option value="last-30-days" selected>Last 30 days</option>
+                  <option value="last-month">Last month</option>
+                  <option value="last-3-months">Last 3 months</option>
+                  <option value="last-3-calendar-months">Last 3 calendar months</option>
+                  <option value="this-month">This calendar month</option>
+                  <option value="this-quarter">This calendar quarter</option>
+                  <option value="last-quarter">Last calendar quarter</option>
+                  <option value="last-6-months">Last 6 months</option>
+                  <option value="last-12-months">Last 12 Months</option>
+                  <option value="year-to-date">Year to date</option>
+                  <option value="last-year">Last calendar year</option>
+                  <option value="custom">Custom Dates</option>
+                </select>
+              </div>
+              <div class="field"><label>Currency</label><select id="reportCurrency"></select></div>
+              <div class="field"><label>Account</label><select id="reportAccount"><option value="">All Accounts</option></select></div>
+              <div class="field"><label>Category</label><select id="reportCategory"><option value="">All Categories</option></select></div>
+              <div class="field"><label>Tag</label><select id="reportTag"><option value="">All Tags</option></select></div>
+              <div class="field"><label>Group By</label><select id="granularity"><option value="day">Day</option><option value="month" selected>Month</option><option value="quarter">Quarter</option><option value="year">Year</option></select></div>
+              <div class="custom-dates" id="customDates">
+                <div class="field"><label>From</label><input id="reportFrom" type="date"></div>
+                <div class="field"><label>To</label><input id="reportTo" type="date"></div>
+              </div>
+              <button class="btn" id="applyReport">Update Report</button>
+            </div>
+          </div>
+
+          <div class="grid report-summary">
+            <div class="card stat income"><div class="stat-label">Income In Period</div><div class="stat-value" id="reportIncome">₹0</div></div>
+            <div class="card stat expenses"><div class="stat-label">Expenses In Period</div><div class="stat-value" id="reportExpenses">₹0</div></div>
+            <div class="card stat net"><div class="stat-label">Net Savings &amp; Rate</div><div class="stat-value" id="reportNet">₹0</div><div class="stat-foot" id="reportSavingsRate">0% savings rate</div></div>
+            <div class="card stat"><div class="stat-label">Avg Daily Spend / Balance</div><div class="stat-value" id="reportAvgDaily">₹0</div><div class="stat-foot" id="reportEndBalanceFoot">Period end: ••••••</div></div>
+          </div>
+
+          <div class="grid report-grid">
+            <div class="card chart-card">
+              <div class="cardhead">
+                <h2>Trend Over Time</h2>
+                <div class="tabs" style="margin:0;width:auto">
+                  <button type="button" class="btn small" data-rep-trend-mode="expense">Expenses</button>
+                  <button type="button" class="btn alt small" data-rep-trend-mode="income">Income</button>
+                  <button type="button" class="btn alt small" data-rep-trend-mode="both">Both</button>
+                </div>
+              </div>
+              <div class="chart-wrap"><canvas id="cashFlowChart"></canvas></div>
+              <div class="legend" id="repTrendLegend"><span><i class="dot" style="background:#d96d61"></i>Expenses</span></div>
+            </div>
+            <div class="card chart-card">
+              <div class="cardhead">
+                <h2>Share By Tag</h2>
+                <div class="tabs" style="margin:0;width:auto">
+                  <button type="button" class="btn small" data-rep-donut-mode="expense">Expenses</button>
+                  <button type="button" class="btn alt small" data-rep-donut-mode="income">Income</button>
+                </div>
+              </div>
+              <div class="donut-layout"><canvas id="reportExpenseDonut"></canvas><div id="reportDonutLegend"></div></div>
+            </div>
+          </div>
+
+          <div class="two" style="margin-top:14px">
+            <div class="card">
+              <div class="cardhead">
+                <h2>Breakdown Table</h2>
+                <div class="tabs" style="margin:0;width:auto">
+                  <button type="button" class="btn small" data-rep-table-mode="expense">Expenses</button>
+                  <button type="button" class="btn alt small" data-rep-table-mode="income">Income</button>
+                </div>
+              </div>
+              <div id="expenseBreakdown"></div>
+            </div>
+            <div class="card">
+              <div class="cardhead"><h2>Category Summary &amp; Top Movers</h2><span class="muted">Period Insights</span></div>
+              <div id="categorySummaryTable"></div>
+              <div class="section-title">Top Movers Vs Previous Period</div>
+              <div id="topMovers"></div>
+              <div class="section-title">Active Account Allocation</div>
+              <div id="balanceAllocation"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ACCOUNTS -->
+        <section class="section" id="accountsSection">
+          <div class="pagehead">
+            <div><h1>Accounts</h1><p>Active Accounts appear in Menu &amp; Dashboard; inactive cards and zero-balance No Account appear only here.</p></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <button type="button" class="eye-btn js-eye-toggle" title="Show/hide account balances"></button>
+              <button class="btn alt" id="exportAccountsExcelBtn">Export Excel (CSV)</button>
+              <button class="btn alt" id="exportAccountsPdfBtn">Export PDF</button>
+              <button class="btn" data-open="account">＋ Add Account</button>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:14px"><div class="cardhead"><h2>Active Accounts</h2><span class="tag" id="activeAccBadge"></span></div><div id="accountsActive" class="accounts"></div></div>
+          <div class="card"><div class="cardhead"><h2>Inactive &amp; Transfer Helper Accounts</h2><span class="muted">Visible only in Accounts section</span></div><div id="accountsInactive" class="accounts"></div></div>
+        </section>
+
+        <!-- TRANSACTIONS -->
+        <section class="section" id="transactionsSection">
+          <div class="pagehead">
+            <div><h1>Transactions</h1><p>Filter by account, category, tag, or type; double-click or click Edit to update all fields inline in the same pane.</p></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn alt" id="exportTxExcelBtn">Export Excel (CSV)</button>
+              <button class="btn alt" id="exportTxPdfBtn">Export PDF</button>
+              <button class="btn" data-open="transaction">＋ Add Transaction</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="toolbar">
+              <input id="search" placeholder="Search description, category, tag, account or IOU">
+              <select id="pageSize" aria-label="Transactions per page">
+                <option value="50">50 / page</option>
+                <option value="100" selected>100 / page</option>
+                <option value="150">150 / page</option>
+                <option value="200">200 / page</option>
+              </select>
+              <select id="filterAccount" aria-label="Filter by account"><option value="">All Accounts</option></select>
+              <select id="filterCategory" aria-label="Filter by category"><option value="">All Categories</option></select>
+              <select id="filterTag" aria-label="Filter by tag"><option value="">All Tags</option></select>
+              <select id="filterType">
+                <option value="">All Types</option>
+                <option value="expense">Expenses</option>
+                <option value="income">Income</option>
+                <option value="refund">Refunds</option>
+                <option value="transfer">Transfers</option>
+                <option value="settlement">IOU Settlements</option>
+              </select>
+              <select id="filterMissing" aria-label="Filter Untagged or Uncategorized">
+                <option value="">All Classifications</option>
+                <option value="untagged">Untagged Only</option>
+                <option value="uncategorized">Uncategorized Only</option>
+              </select>
+            </div>
+
+            <div class="transaction-pager" id="transactionPagerTop"></div>
+            <div id="allTransactions" class="list"></div>
+            <div class="transaction-pager" id="transactionPager"></div>
+          </div>
+        </section>
+
+        <!-- IOUs -->
+        <section class="section" id="iousSection">
+          <div class="pagehead">
+            <div><h1>IOUs &amp; Loans</h1><p>Track money lent or borrowed with Description, Payee, and Family Help / Friend Help / Others Help categories and automated Balance Settlements.</p></div>
+            <button class="btn" data-open="iou">＋ Add IOU</button>
+          </div>
+          <div class="card">
+            <p class="muted">Open an IOU to inspect principal, settlements, dates, and remaining balance.</p>
+            <div id="ious" class="list"></div>
+          </div>
+        </section>
+
+        <!-- TAGS & CATEGORIES -->
+        <section class="section" id="tagsSection">
+          <div class="pagehead">
+            <div><h1>Tags &amp; Categories</h1><p>Categories and tags stay tightly linked: create/edit/delete either one with multi-tag selection and clean Uncategorized/Untagged handling.</p></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn alt" id="exportTagsExcelBtn">Export Excel (CSV)</button>
+              <button class="btn alt" id="exportTagsPdfBtn">Export PDF</button>
+              <button class="btn alt" id="addCategory">＋ Add Category</button>
+              <button class="btn" id="addTag">＋ Add Tag</button>
+            </div>
+          </div>
+          <div class="two">
+            <div class="card">
+              <div class="cardhead"><h2>Logical Categories</h2><span class="muted">Multi-tag linked buckets · Edit / Delete</span></div>
+              <div id="categoryList" class="list"></div>
+            </div>
+            <div class="card">
+              <div class="cardhead"><h2>Tags</h2><span class="muted">Category-linked · Edit / Delete</span></div>
+              <div class="toolbar">
+                <input id="tagSearch" placeholder="Search tags or categories...">
+                <select id="tagPageSize" aria-label="Tags per page">
+                  <option value="50" selected>50 / page</option>
+                  <option value="100">100 / page</option>
+                  <option value="150">150 / page</option>
+                  <option value="200">200 / page</option>
+                </select>
+              </div>
+              <div class="transaction-pager" id="tagPagerTop"></div>
+              <div id="tagList" class="list"></div>
+              <div class="transaction-pager" id="tagPagerBottom"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- RULES -->
+        <section class="section" id="rulesSection">
+          <div class="pagehead">
+            <div><h1>Rules</h1><p>Automate description matching, account selection, logical category assignment, and tagging.</p></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn alt" id="exportRulesExcelBtn">Export Excel (CSV)</button>
+              <button class="btn alt" id="exportRulesPdfBtn">Export PDF</button>
+              <button class="btn" id="addRule">＋ Add Rule</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="toolbar">
+              <input id="ruleSearch" placeholder="Search rule name, match text, category, tag or account">
+              <select id="rulePageSize" aria-label="Rules per page">
+                <option value="50" selected>50 / page</option>
+                <option value="100">100 / page</option>
+                <option value="150">150 / page</option>
+                <option value="200">200 / page</option>
+              </select>
+            </div>
+            <div class="transaction-pager" id="rulePagerTop"></div>
+            <div id="ruleList" class="list"></div>
+            <div class="transaction-pager" id="rulePagerBottom"></div>
+          </div>
+        </section>
+
+        <!-- REMINDERS -->
+        <section class="section" id="remindersSection">
+          <div class="pagehead">
+            <div><h1>Reminders</h1><p>Stay ahead of recurring premiums and bills with timely checks and single-file Drive sync.</p></div>
+            <div>
+              <button class="btn alt" id="enableNotifications">Enable Browser Notifications</button>
+              <button class="btn" id="addReminder">＋ Add Reminder</button>
+            </div>
+          </div>
+          <div class="note">Reminders check promptly while AMP is open. When Google Drive sync is connected, AMP updates a single backup file in a single Drive folder (`AMP_Finance_Data`).</div>
+          <div class="card" style="margin-top:14px"><div id="reminderList" class="list"></div></div>
+        </section>
+
+        <!-- SETTINGS -->
+        <section class="section" id="settingsSection">
+          <div class="pagehead"><div><h1>Settings</h1><p>Choose dashboard preferences, statement email options, masking defaults, and data protection.</p></div></div>
+          <div class="card">
+            <div class="form">
+              <div class="field"><label for="defaultCurrencySetting">Default Dashboard Currency</label><select id="defaultCurrencySetting"></select></div>
+              <div class="field"><label for="weekStartSetting">Week Starts On</label><select id="weekStartSetting"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></div>
+              <div class="field"><label for="maskDefaultSetting">Mask Account Balances By Default</label><select id="maskDefaultSetting"><option value="true" selected>Yes (click eye icon to reveal)</option><option value="false">No (visible by default)</option></select></div>
+              <div class="field"><label for="defaultStatusSetting">Default Transaction Status</label><select id="defaultStatusSetting"><option value="Cleared" selected>Cleared</option><option value="Pending">Pending</option><option value="Reconciled">Reconciled</option></select></div>
+            </div>
+            <p class="note" style="margin-top:12px">Transactions remain in each account’s currency. These settings control default dashboard charts, balance privacy masking, and new transaction status.</p>
+
+            
+            <div class="section-title">Application Access Lock (PIN / Passcode)</div>
+            <div class="note">Protects the open browser/mobile screen with a local passcode/PIN lock (hashed in browser storage; never sent externally).</div>
+            <div class="form" style="margin-top:10px">
+              <div class="field"><label for="appLockPasscodeInput">Set / Change App Lock PIN or Passcode</label><input id="appLockPasscodeInput" type="password" placeholder="Enter 4+ digit PIN or passcode"></div>
+              <div class="field"><label for="appAutoLockSetting">Auto-Lock When Tab Hidden</label><select id="appAutoLockSetting"><option value="off">Off (manual Lock button)</option><option value="on">Lock when switching away / backgrounding</option></select></div>
+            </div>
+            <div class="actions" style="justify-content:flex-start;margin-top:10px">
+              <button class="btn" id="saveAppLockBtn">Save Passcode</button>
+              <button class="btn alt" id="lockNowFromSettingsBtn">Lock Now</button>
+              <button class="btn danger" id="clearAppLockBtn">Disable Passcode</button>
+            </div>
+
+            <div class="section-title">Monthly Statement Email</div>
+            <div class="note">Configure your recipient email and 1st-of-month reminder prompt, or download a formatted HTML statement anytime.</div>
+            <div class="form" style="margin-top:10px">
+              <div class="field"><label for="statementEmailSetting">Recipient Email Address</label><input id="statementEmailSetting" type="email" placeholder="name@example.com"></div>
+              <div class="field"><label for="statementPromptSetting">1st-Of-Month Prompt</label><select id="statementPromptSetting"><option value="prompt">Prompt on 1st of month</option><option value="off">Off</option></select></div>
+            </div>
+            <div class="actions" style="justify-content:flex-start;margin-top:10px">
+              <button class="btn alt" id="previewStatementBtn">Preview &amp; Send Statement</button>
+              <button class="btn alt" id="downloadStatementHtmlBtn">Download Statement (HTML)</button>
+            </div>
+            <div class="muted" id="statementMetaInfo" style="margin-top:6px"></div>
+
+            <div class="section-title">Privacy And Backups</div>
+            <p class="muted">Transactions in this browser are stored in IndexedDB. Google Drive sync encrypts the data in the browser with your passphrase before upload.</p>
+
+            <div class="section-title">Sync And Backup</div>
+            <div class="cardhead"><div><b>Google Drive Status</b><div class="muted">Encrypted sync and single-file backup activity</div></div></div>
+            <div class="note" id="syncStatusInfo">Not connected on this device. Connect Google Drive to sync.</div>
+            <div class="form" style="margin-top:10px">
+              <div class="field"><label for="syncMode">Transaction Sync</label><select id="syncMode"><option value="auto">Automatic sync</option><option value="manual">Manual sync only</option></select></div>
+              <div class="field"><label for="backupMode">Encrypted Drive Backup</label><select id="backupMode"><option value="single">Single-file latest backup (no duplicates)</option><option value="manual">Manual backup only</option></select></div>
+            </div>
+            <div class="actions" style="justify-content:flex-start;margin-top:12px">
+              <button class="btn alt" id="syncNowSetting">Sync Now</button>
+              <button class="btn" id="driveBackupNow">Back Up Now</button>
+              <button class="btn alt" id="driveSettingsOpen">Google Drive Setup</button>
+              <button class="btn alt" id="settingsData">Backup And Import Options</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- HOW TO USE -->
+        <section class="section" id="guideSection">
+          <div class="pagehead">
+            <div>
+              <h1>How To Use AccountMoneyPlanner</h1>
+              <p>Application purpose, tab-by-tab reference, filtering &amp; search mechanics, and step-by-step analysis workflows.</p>
+            </div>
+          </div>
+
+          
+          <div class="card" style="margin-bottom:14px">
+            <h2>Creation &amp; Ownership Notice</h2>
+            <p class="note" style="background:#f6faf7;color:#20312b;font-size:12px;line-height:1.65">
+              <strong>Created by Mahesh Patukale — Private Creation.</strong><br>
+              All software architecture, workflows, custom accounting rules, and layout design in this application are an original private creation by <strong>Mahesh Patukale</strong> for personal financial planning and cash-flow management. (Note: In software terminology, an original private creation is protected by <em>copyright / trade-secret &amp; private ownership</em> rather than a registered patent unless formally filed with a patent office.)
+            </p>
+          </div>
+
+          <div class="card" style="margin-bottom:14px">
+            <h2>Application Purpose &amp; Overview</h2>
+            <p class="note" style="background:#f6faf7;color:#20312b;font-size:12px;line-height:1.65">
+              <strong>AccountMoneyPlanner (AMP)</strong> — <em>Plan Smart. Save Better. Grow Bigger.</em> — is a private, local-first personal finance and cash-flow management workspace designed to track multi-account balances, daily income and expenses, refunds, IOUs/loans, logical categories and tags, automation rules, reminders, and period reports.<br><br>
+              All records are stored locally in your browser (IndexedDB/localStorage) with optional encrypted Google Drive sync and single-file backup. IOUs, loans, and balance settlements are separated from cash-flow income/expense totals in charts so your spending and savings analysis stays clear while account balances reflect exact inflows and outflows.
+            </p>
+          </div>
+
+          <div class="grid guide-grid">
+            <div class="card">
+              <h2>1. Dashboard Tab</h2>
+              <p>
+                <strong>What It Is:</strong> Your command center showing live balances, monthly totals, period charts, top categories, open IOUs, and paged period activity.<br>
+                <strong>What You Can View:</strong> Net Worth (Active), Income This Month, Expenses This Month, Net Cash Flow, Active Accounts Summary, Weekly cash-flow bars, Period Trend bars, Last 12 Months diverging bars, Top 5 Expenses &amp; Top 5 Income donuts, Expense Timeline (This Month vs Last Year), Top 5 Open IOUs, and paged Transactions In Selected Period.<br>
+                <strong>How Filtering Works:</strong> Choose a preset in <strong>Dashboard Period</strong> (Last 7 days, Last week, Last 30 days, Last month, Last 3 months, Last 3 calendar months, This calendar month, This calendar quarter, Last 6 months, Last 12 Months, or Custom Dates with From/To pickers), pick the <strong>Currency</strong>, and click <strong>Apply Filter</strong>.<br>
+                <strong>How To Use For Analysis:</strong> Compare weekly vs. multi-month trends, hover chart bars/slices for exact values, check month-over-month spending pacing against last year, and page through matching transactions (50–200 per page) or export HTML/PDF.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>2. Reports &amp; Insights Tab</h2>
+              <p>
+                <strong>What It Is:</strong> A focused analytical workspace for deep period slicing, trend toggles, category/tag shares, and period-over-period comparisons.<br>
+                <strong>What You Can View:</strong> Period Income, Expenses, Net Savings &amp; Savings Rate %, Average Daily Spend, Period End Balance, interactive Trend Over Time line/area chart, Share By Tag donut, Breakdown Table (% usage), Category Summary (% share), Top Movers vs. Previous Period, and Active Account Allocation %.<br>
+                <strong>How Filtering Works:</strong> Filter by <strong>Date Range</strong> (including Year to date and Last calendar year), <strong>Currency</strong>, <strong>Account</strong>, <strong>Category</strong> (including <em>Uncategorized</em>), <strong>Tag</strong> (including <em>Untagged</em>), and <strong>Group By</strong> (Day, Month, Quarter, Year), then click <strong>Update Report</strong>.<br>
+                <strong>How To Use For Analysis:</strong> Switch charts and tables between <strong>Expenses</strong>, <strong>Income</strong>, or <strong>Both</strong>, identify which categories or tags drive the largest share or biggest variance vs. the prior period, and export HTML or PDF reports.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>3. Accounts Tab</h2>
+              <p>
+                <strong>What It Is:</strong> Account management for active bank, savings, cash, and credit card accounts as well as inactive or helper accounts.<br>
+                <strong>What You Can View:</strong> Each account’s name, type, currency, current balance (with privacy masking toggle via the eye icon), credit card limit/available limit/due day (when applicable), and active vs. inactive status.<br>
+                <strong>How Filtering &amp; Navigation Works:</strong> Active accounts shown in Menu &amp; Dashboard appear under <strong>Active Accounts</strong> (clicking an account in the sidebar filters Transactions to that account); closed/hidden/helper accounts appear under <strong>Inactive &amp; Transfer Helper Accounts</strong>.<br>
+                <strong>How To Use For Analysis &amp; Action:</strong> Click <strong>＋ Add Account</strong> to create accounts, <strong>Edit</strong> to update balances/limits/visibility, <strong>Delete</strong> on unused accounts, or export accounts to Excel (CSV) / PDF.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>4. Transactions Tab &amp; Add Transaction Modal</h2>
+              <p>
+                <strong>What It Is:</strong> The complete, searchable transaction ledger grouped by date alongside the <strong>＋ Add Transaction</strong> entry modal.<br>
+                <strong>What You Can View:</strong> Date-grouped daily income/expense headers, numbered sequence rows, description, account, Category badge, Tag badges, <em>Uncategorized</em> / <em>Untagged</em> / <em>IOU</em> highlights, status, and signed amounts.<br>
+                <strong>How Filtering Works:</strong> Combine keyword <strong>Search</strong>, <strong>Page Size</strong> (50–200), <strong>Account</strong>, <strong>Category</strong>, <strong>Tag</strong>, <strong>Type</strong> (Expenses, Income, Refunds, Transfers, IOU Settlements), and classification (<strong>Untagged Only</strong> or <strong>Uncategorized Only</strong>).<br>
+                <strong>How To Use For Analysis &amp; Action:</strong> In <strong>＋ Add Transaction</strong>, the <strong>Multiple Transaction</strong> tab (without <em>To Acc</em>) opens on the left by default; selecting an existing description fills the past description, sets today’s date, leaves amount blank, and selects the same account as before. Double-click or click <strong>Edit</strong> on any ledger row to edit inline, or export CSV/PDF.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>5. IOUs &amp; Loans Tab</h2>
+              <p>
+                <strong>What It Is:</strong> Tracker for money lent (<em>Owe me</em>) or borrowed (<em>I owe</em>), help categories, and repayments/settlements.<br>
+                <strong>What You Can View:</strong> Person/payee, help category (<em>Family Help</em>, <em>Friend Help</em>, <em>Others Help</em>), description, Open vs. Settled status, settled amount, and remaining balance.<br>
+                <strong>How Filtering &amp; Inspection Works:</strong> Open IOUs are prioritized at the top; clicking any IOU opens a detail modal listing original amount, settled amount, remaining balance, and all linked principal &amp; settlement transactions.<br>
+                <strong>How To Use For Analysis &amp; Action:</strong> Click <strong>＋ Add IOU</strong> to create a new IOU and log its principal transaction, or open an IOU and click <strong>＋ Record Balance Settlement</strong> to log repayments and update balances cleanly.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>6. Tags &amp; Categories Tab</h2>
+              <p>
+                <strong>What It Is:</strong> Two-column taxonomy manager linking granular <strong>Tags</strong> to broader <strong>Logical Categories</strong>.<br>
+                <strong>What You Can View:</strong> On the left, all <strong>Logical Categories</strong> with transaction counts and linked tags; on the right, all <strong>Tags</strong> with their assigned category badge and transaction count.<br>
+                <strong>How Filtering Works:</strong> Type in the tag search box to filter tags by tag name or category name, and adjust page size (50–200).<br>
+                <strong>How To Use For Analysis &amp; Action:</strong> Create or edit a <strong>Category</strong> with multi-select tag checkboxes, or create/edit a <strong>Tag</strong> with a category dropdown. Deleting a category or tag leaves affected transactions cleanly as <em>Uncategorized</em> or <em>Untagged</em> so you can review and fix them in Transactions.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>7. Rules, Reminders, Settings &amp; Backup</h2>
+              <p>
+                <strong>Rules:</strong> Search rules by name, match keywords, category, tag, or account; add/edit/delete rules to auto-suggest accounts, categories, and tags from descriptions.<br>
+                <strong>Reminders:</strong> View due dates, repeat schedules (none, monthly, yearly), and amounts; add/edit/delete reminders and enable browser notifications.<br>
+                <strong>Settings:</strong> Configure default dashboard currency, week start day, default balance masking, default transaction status, monthly statement email/HTML preview, and Google Drive auto-sync / single-file backup mode.<br>
+                <strong>Backup &amp; Google Drive:</strong> Use the top/sidebar <strong>Backup &amp; Google Drive</strong> button to import JSON/CSV transaction history, export a full JSON backup, or connect encrypted Google Drive sync.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <div class="footer">AccountMoneyPlanner · Plan Smart. Save Better. Grow Bigger. · Created by Mahesh Patukale — Private Creation</div>
+      </main>
+    </div>
+  </div>
+
+  <nav class="mobile-nav">
+    <button class="active" data-view="overview"><b>⌂</b>Home</button>
+    <button data-view="reportsSection"><b>▥</b>Reports</button>
+    <button data-view="accountsSection"><b>▣</b>Accounts</button>
+    <button data-view="transactionsSection"><b>↕</b>Activity</button>
+    <button id="mobileMore"><b>☰</b>Menu</button>
+  </nav>
+
+  <div class="modal" id="modal">
+    <div class="dialog" id="modalDialog">
+      <button class="close alt" id="close">×</button>
+      <h2 id="title"></h2>
+      <div id="body"></div>
+    </div>
+  </div>
+  <input type="file" id="file" hidden accept=".json,.csv">
+
+  <div class="lock-overlay" id="appLockOverlay" aria-modal="true" role="dialog">
+    <div class="lock-box">
+      <h2>AccountMoneyPlanner Locked</h2>
+      <p>Enter your passcode to unlock your personal financial workspace.</p>
+      <input type="password" id="unlockPasscodeInput" placeholder="Enter passcode" autocomplete="off">
+      <div class="actions" style="justify-content:space-between">
+        <button type="button" class="btn" id="unlockSubmitBtn" style="width:100%;justify-content:center">Unlock Workspace</button>
+      </div>
+      <div class="lock-credit">Created by Mahesh Patukale — Private Creation</div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="app.js"></script>
+</body>
+</html>

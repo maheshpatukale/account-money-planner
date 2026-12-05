@@ -1,0 +1,16 @@
+{
+  "name": "AccountMoneyPlanner",
+  "short_name": "AMP",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f3",
+  "theme_color": "#172b26",
+  "icons": [
+    {
+      "src": "amp-logo.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
