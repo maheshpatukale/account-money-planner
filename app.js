@@ -154,7 +154,7 @@ function isNoAccount(a) { return Boolean(a?.isNoAccount || /^no\s*account$/i.tes
 function isIciciCreditCard(a) { return /^icici\s+credit\s+card$/i.test(String(a?.name || '').trim()); }
 function isActiveDisplayAccount(a) {
   if (!a) return false;
-  if (isNoAccount(a) || isIciciCreditCard(a)) return false;
+  if (isNoAccount(a)) return false;
   return a.active !== false && a.showInMenu !== false;
 }
 
@@ -201,10 +201,9 @@ function normalizeDb(d) {
   d.accounts.forEach(a => {
     if (isNoAccount(a)) {
       a.name = 'No Account'; a.isNoAccount = true; a.active = false; a.showInMenu = false; a.opening = 0;
-    } else if (isIciciCreditCard(a)) {
-      a.active = false; a.showInMenu = false;
-    } else if (a.showInMenu == null) {
-      a.showInMenu = true;
+    } else {
+      if (a.active == null) a.active = true;
+      if (a.showInMenu == null) a.showInMenu = true;
     }
   });
 
@@ -627,7 +626,7 @@ function hide() { $('#modal').classList.remove('open'); }
 function options(value = '', includeNoAccount = false) {
   return db.accounts
     .filter(a => (!isIciciCreditCard(a) && (!isNoAccount(a) || includeNoAccount)) || a.id === value)
-    .map(a => `<option value="${a.id}" ${a.id === value ? 'selected' : ''}>${esc(isIciciCreditCard(a) ? 'Hidden account' : a.name)}</option>`)
+    .map(a => `<option value="${a.id}" ${a.id === value ? 'selected' : ''}>${esc(a.name)}</option>`)
     .join('');
 }
 
