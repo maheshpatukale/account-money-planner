@@ -154,7 +154,7 @@ function isNoAccount(a) { return Boolean(a?.isNoAccount || /^no\s*account$/i.tes
 function isIciciCreditCard(a) { return /^icici\s+credit\s+card$/i.test(String(a?.name || '').trim()); }
 function isActiveDisplayAccount(a) {
   if (!a) return false;
-  if (isNoAccount(a)) return false;
+  if (isNoAccount(a) || isIciciCreditCard(a)) return false;
   return a.active !== false && a.showInMenu !== false;
 }
 
@@ -201,9 +201,10 @@ function normalizeDb(d) {
   d.accounts.forEach(a => {
     if (isNoAccount(a)) {
       a.name = 'No Account'; a.isNoAccount = true; a.active = false; a.showInMenu = false; a.opening = 0;
-    } else {
-      if (a.active == null) a.active = true;
-      if (a.showInMenu == null) a.showInMenu = true;
+    } else if (isIciciCreditCard(a)) {
+      a.active = false; a.showInMenu = false;
+    } else if (a.showInMenu == null) {
+      a.showInMenu = true;
     }
   });
 
@@ -2802,13 +2803,42 @@ function maybePromptDriveOnStart() {
 }
 
 function cloudPanel() {
-  show('Sync With Google Drive', `<p class="note">AMP merges and syncs your transactions and accounts into <strong>${DRIVE_FOLDER_NAME}</strong> in Google Drive without wiping local or Drive transactions.</p>
+  show('Sync With Google Drive', `<p class="note">AMP merges and syncs your transactions and accounts into <strong>${DRIVE_FOLDER_NAME}</strong> in Google Drive. If this device has stale/corrupted data and you want to pull a clean copy from Drive, clear local data on this device first.</p>
     <form id="driveForm" class="form">
       <div class="field full"><label>Google OAuth web client ID</label><input name="clientId" required placeholder="123…apps.googleusercontent.com" value="${esc(driveConfig.clientId || '')}"></div>
       <div class="field full"><label>Drive encryption passphrase</label><input name="passphrase" type="password" minlength="12" required placeholder="At least 12 characters" value="${esc(drivePassphrase || '')}"></div>
       <div class="actions field full"><button type="submit" class="btn">Connect Google Drive</button></div>
     </form>
-    ${driveConnected() ? '<div class="actions" style="justify-content:flex-start"><button type="button" class="btn alt" id="syncNow">Sync Now</button><button type="button" class="btn alt" id="disconnectDrive">Disconnect</button></div>' : ''}`);
+    <div class="actions" style="justify-content:space-between;margin-top:12px">
+      <button type="button" class="btn danger small" id="wipeLocalDeviceBtn">Clear Local Data on This Device</button>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">
+        ${driveConnected() ? '<button type="button" class="btn alt small" id="syncNow">Sync Now</button><button type="button" class="btn alt small" id="disconnectDrive">Disconnect</button>' : ''}
+      </span>
+    </div>`);
+  $('#wipeLocalDeviceBtn')?.addEventListener('click', async () => {
+    const ok = await appConfirm('Clear Local Data on This Device', 'This deletes local IndexedDB/localStorage transactions on this browser/app so you can connect to Google Drive cleanly. Continue?', 'Clear Local Data', true);
+    if (!ok) return;
+    db = normalizeDb({ accounts: [], transactions: [], ious: [], tags: [], rules: [], categories: [], tagCategoryMap: {}, reminders: [], settings: {} });
+    try {
+      localStorage.removeItem(DB_KEY);
+      localStorage.removeItem(DB_KEY + ':lastCommitAt');
+      if (driveConfig) { driveConfig.accessToken = ''; driveConfig.tokenExpiry = 0; saveDriveConfig(); }
+      driveAccessToken = '';
+      driveTokenExpiry = 0;
+      if ('indexedDB' in window) {
+        await new Promise(res => {
+          const req = indexedDB.deleteDatabase(IDB_NAME);
+          req.onsuccess = res; req.onerror = res; req.onblocked = res;
+        });
+        idbPromise = null;
+        await openLocalDb();
+        await writeLocalDb(db);
+      }
+    } catch {}
+    render();
+    toast('Local device data cleared. Connect Google Drive to pull clean data.');
+    cloudPanel();
+  });
   $('#driveForm').onsubmit = e => { e.preventDefault(); connectGoogle(''); };
   $('#syncNow')?.addEventListener('click', () => syncDriveNow('manual').then(ok => toast(ok ? 'Synced to Google Drive' : 'Sync could not start')).catch(e => toast(e.message)));
   $('#disconnectDrive')?.addEventListener('click', () => {
