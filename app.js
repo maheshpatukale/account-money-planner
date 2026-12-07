@@ -2214,81 +2214,321 @@ function bindChartHover(canvas) {
 }
 ['dashboardWeekChart', 'dashboardPeriodChart', 'dashboardYearChart', 'cashFlowChart', 'dashboardExpenseDonut', 'dashboardIncomeDonut', 'reportExpenseDonut'].forEach(id => bindChartHover($('#' + id)));
 
-/* Google Drive OAuth & Single-File/Single-Location Sync */
+/* Google Drive OAuth & Seamless Cross-Device Sync */
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file',
       DRIVE_FOLDER_NAME = 'AMP_Finance_Data',
       DRIVE_FILENAME = 'AMP - encrypted finance data.json',
       DRIVE_SINGLE_BACKUP_FILENAME = 'AMP - single latest backup.json',
       LEGACY_DRIVE_FILENAME = 'Daybook - encrypted finance data.json';
-let driveFileId = '', driveLastModified = '', driveSyncing = false;
-function driveConnected() { return !!driveAccessToken && Date.now() < driveTokenExpiry; }
-function renderDriveStatus() { const b = $('#data'); if (b) b.textContent = driveConnected() ? 'Google Drive connected' : 'Backup & Google Drive'; renderSyncStatus(); }
+
+let driveFileId = '',
+    driveLastModified = '',
+    driveSyncing = false,
+    driveConnecting = false,
+    driveStartupPromptShown = false;
+
+// Hydrate cached token & passphrase from driveConfig if still valid
+if (driveConfig?.accessToken && Number(driveConfig?.tokenExpiry || 0) > Date.now() + 30000) {
+  driveAccessToken = driveConfig.accessToken;
+  driveTokenExpiry = Number(driveConfig.tokenExpiry);
+}
+if (!drivePassphrase && driveConfig?.passphrase) {
+  drivePassphrase = driveConfig.passphrase;
+}
+
+function driveConnected() {
+  return Boolean(driveAccessToken) && Date.now() < Number(driveTokenExpiry || 0);
+}
+
+function renderDriveBanner() {
+  let banner = $('#driveConnectionBanner');
+  const workspace = $('.workspace');
+  if (!banner && workspace) {
+    banner = document.createElement('div');
+    banner.id = 'driveConnectionBanner';
+    banner.style.cssText = 'margin:12px 26px 0;padding:10px 14px;border-radius:12px;border:1px solid #cfe3d8;background:#edf7f1;color:#172b26;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;';
+    const mainEl = workspace.querySelector('main.content');
+    if (mainEl) workspace.insertBefore(banner, mainEl);
+  }
+  if (!banner) return;
+  if (driveConnected()) {
+    const syncLabel = driveConfig?.lastSyncAt ? `Last synced: ${new Date(driveConfig.lastSyncAt).toLocaleString('en-IN')}` : 'Active sync enabled';
+    banner.style.borderColor = '#b9dec9';
+    banner.style.background = '#edf7f1';
+    banner.style.color = '#172b26';
+    banner.innerHTML = `<span><b>Connected to Google Drive</b> · ${esc(syncLabel)} · Encrypted sync &amp; backup active</span>
+      <span style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="btn alt small" id="bannerSyncNowBtn">Sync Now</button>
+        <button type="button" class="btn alt small" id="bannerDriveSetupBtn">Drive Settings</button>
+      </span>`;
+    $('#bannerSyncNowBtn')?.addEventListener('click', () => {
+      syncDriveNow('manual').catch(err => toast('Sync error: ' + err.message));
+    });
+    $('#bannerDriveSetupBtn')?.addEventListener('click', () => cloudPanel());
+  } else {
+    banner.style.borderColor = '#ebd49d';
+    banner.style.background = '#fff9eb';
+    banner.style.color = '#59430c';
+    banner.innerHTML = `<span><b>Google Drive not connected</b> · Connect Google Drive to sync transactions across laptop &amp; mobile</span>
+      <button type="button" class="btn small" id="bannerConnectDriveBtn">Connect Google Drive</button>`;
+    $('#bannerConnectDriveBtn')?.addEventListener('click', () => cloudPanel());
+  }
+}
+
+function renderDriveStatus() {
+  const b = $('#data');
+  if (b) {
+    b.textContent = driveConnected() ? 'Google Drive connected' : 'Backup & Google Drive';
+  }
+  renderSyncStatus();
+  renderDriveBanner();
+}
+
 function renderSyncStatus(extra = '') {
-  const el = $('#syncStatusInfo'); if (!el) return;
+  const el = $('#syncStatusInfo');
+  if (!el) return;
   const synced = driveConfig.lastSyncAt ? new Date(driveConfig.lastSyncAt).toLocaleString('en-IN') : 'Never';
   const backups = driveConfig.lastBackupAt ? new Date(driveConfig.lastBackupAt).toLocaleString('en-IN') : 'Never';
-  el.innerHTML = '<b>' + (driveConnected() ? 'Connected on this device' : (driveAccessToken ? 'Google access expired · reconnect' : 'Not connected on this device')) + '</b><div class="rowsub">Last sync: ' + esc(synced) + (driveConfig.lastSyncCount != null ? ' · ' + Number(driveConfig.lastSyncCount).toLocaleString() + ' transactions' : '') + '</div><div class="rowsub">Single Drive backup (' + DRIVE_FOLDER_NAME + '/' + DRIVE_SINGLE_BACKUP_FILENAME + '): ' + esc(backups) + '</div>' + (extra ? '<div class="rowsub">' + esc(extra) + '</div>' : '');
+  const stateText = driveConnecting
+    ? 'Connecting to Google Drive…'
+    : driveConnected()
+      ? 'Connected to Google Drive on this device'
+      : (driveConfig?.clientId ? 'Session paused / expired · click Connect to resume' : 'Not connected on this device');
+  el.innerHTML = '<b>' + esc(stateText) + '</b>'
+    + '<div class="rowsub">Last sync: ' + esc(synced) + (driveConfig.lastSyncCount != null ? ' · ' + Number(driveConfig.lastSyncCount).toLocaleString() + ' transactions' : '') + '</div>'
+    + '<div class="rowsub">Single Drive backup (' + DRIVE_FOLDER_NAME + '/' + DRIVE_SINGLE_BACKUP_FILENAME + '): ' + esc(backups) + '</div>'
+    + (extra ? '<div class="rowsub">' + esc(extra) + '</div>' : '');
 }
-function saveDriveConfig() { localStorage.setItem(DRIVE_KEY, JSON.stringify(driveConfig)); }
-function recordDriveSync(direction) { driveConfig.lastSyncAt = new Date().toISOString(); driveConfig.lastSyncCount = db.transactions.length; driveConfig.lastSyncDirection = direction; saveDriveConfig(); renderSyncStatus(); }
-function driveHeaders(extra = {}) { if (!driveAccessToken || Date.now() > driveTokenExpiry) return null; return { Authorization: `Bearer ${driveAccessToken}`, ...extra }; }
-function bytesToB64(bytes) { let s = ''; bytes.forEach(b => s += String.fromCharCode(b)); return btoa(s); }
-function b64ToBytes(value) { return Uint8Array.from(atob(value), c => c.charCodeAt(0)); }
-async function encryptDb() {
-  if (!drivePassphrase) throw Error('Enter your Drive encryption passphrase to sync.');
-  const enc = new TextEncoder(), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-  const material = await crypto.subtle.importKey('raw', enc.encode(drivePassphrase), 'PBKDF2', false, ['deriveKey']);
-  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
-  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(db)));
-  return { application: 'AMP', formatVersion: 1, encryption: 'AES-GCM-256', keyDerivation: 'PBKDF2-SHA256', iterations: 310000, salt: bytesToB64(salt), iv: bytesToB64(iv), data: bytesToB64(new Uint8Array(encrypted)) };
+
+function saveDriveConfig() {
+  driveConfig = {
+    ...(driveConfig || {}),
+    accessToken: driveAccessToken || '',
+    tokenExpiry: Number(driveTokenExpiry || 0),
+    passphrase: drivePassphrase || ''
+  };
+  localStorage.setItem(DRIVE_KEY, JSON.stringify(driveConfig));
 }
-async function decryptDb(envelope) {
-  if (!['AMP', 'Daybook'].includes(envelope?.application) || envelope.formatVersion !== 1) throw Error('The Drive file is not an AMP encrypted backup.');
-  const enc = new TextEncoder(), material = await crypto.subtle.importKey('raw', enc.encode(drivePassphrase), 'PBKDF2', false, ['deriveKey']);
-  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64ToBytes(envelope.salt), iterations: Number(envelope.iterations), hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+
+function recordDriveSync(direction) {
+  driveConfig.lastSyncAt = new Date().toISOString();
+  driveConfig.lastSyncCount = db.transactions.length;
+  driveConfig.lastSyncDirection = direction;
+  saveDriveConfig();
+  renderDriveStatus();
+}
+
+function driveHeaders(extra = {}) {
+  if (!driveAccessToken || Date.now() > Number(driveTokenExpiry || 0)) return null;
+  return { Authorization: `Bearer ${driveAccessToken}`, ...extra };
+}
+
+function bytesToB64(bytes) {
+  let s = '';
+  bytes.forEach(b => s += String.fromCharCode(b));
+  return btoa(s);
+}
+
+function b64ToBytes(value) {
+  return Uint8Array.from(atob(value), c => c.charCodeAt(0));
+}
+
+async function encryptPayload(payloadObj, passphrase = drivePassphrase) {
+  if (!passphrase) throw Error('Enter your Drive encryption passphrase to sync.');
+  const enc = new TextEncoder(),
+        salt = crypto.getRandomValues(new Uint8Array(16)),
+        iv = crypto.getRandomValues(new Uint8Array(12));
+  const material = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(payloadObj)));
+  return {
+    application: 'AMP',
+    formatVersion: 1,
+    encryption: 'AES-GCM-256',
+    keyDerivation: 'PBKDF2-SHA256',
+    iterations: 310000,
+    salt: bytesToB64(salt),
+    iv: bytesToB64(iv),
+    data: bytesToB64(new Uint8Array(encrypted))
+  };
+}
+
+async function decryptPayload(envelope, passphrase = drivePassphrase) {
+  if (!['AMP', 'Daybook'].includes(envelope?.application) || envelope.formatVersion !== 1) {
+    throw Error('The Drive file is not an AMP encrypted backup.');
+  }
+  if (!passphrase) {
+    throw Error('Enter your Drive encryption passphrase to decrypt.');
+  }
+  const enc = new TextEncoder(),
+        material = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: b64ToBytes(envelope.salt), iterations: Number(envelope.iterations), hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
   try {
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(envelope.iv) }, key, b64ToBytes(envelope.data));
     const result = JSON.parse(new TextDecoder().decode(plain));
     if (!result.accounts || !result.transactions) throw Error('Invalid AMP data.');
     return result;
-  } catch { throw Error('Could not decrypt Drive data. Check your passphrase.'); }
+  } catch {
+    throw Error('Could not decrypt Drive data. Check your 12+ character passphrase.');
+  }
 }
+
+async function encryptDb() { return encryptPayload(db, drivePassphrase); }
+async function decryptDb(envelope) { return decryptPayload(envelope, drivePassphrase); }
+
+function txIdentityKey(t) {
+  if (t?.id) return `id:${String(t.id).trim()}`;
+  return `tx:${String(t?.date || '')}|${Number(t?.amount || 0).toFixed(2)}|${String(t?.type || '')}|${String(t?.description || '').trim().toLowerCase()}|${String(t?.account || '')}`;
+}
+
+function mergeDbStates(localState, remoteState) {
+  const loc = normalizeDb(JSON.parse(JSON.stringify(localState || {})));
+  const rem = normalizeDb(JSON.parse(JSON.stringify(remoteState || {})));
+
+  const accById = new Map();
+  const accByName = new Map();
+  for (const a of [...rem.accounts, ...loc.accounts]) {
+    if (!a) continue;
+    const nKey = String(a.name || '').trim().toLowerCase();
+    const existing = accById.get(a.id) || (nKey ? accByName.get(nKey) : null);
+    if (!existing) {
+      accById.set(a.id, { ...a });
+      if (nKey) accByName.set(nKey, accById.get(a.id));
+    } else {
+      Object.assign(existing, a);
+    }
+  }
+
+  const txMap = new Map();
+  for (const t of [...rem.transactions, ...loc.transactions]) {
+    if (!t) continue;
+    const key = txIdentityKey(t);
+    const prev = txMap.get(key);
+    if (!prev) {
+      txMap.set(key, { ...t });
+    } else {
+      const prevTs = Number(prev.updatedAt || prev.createdAt || 0);
+      const curTs = Number(t.updatedAt || t.createdAt || 0);
+      txMap.set(key, curTs >= prevTs ? { ...prev, ...t } : { ...t, ...prev });
+    }
+  }
+
+  const iouMap = new Map();
+  for (const item of [...rem.ious, ...loc.ious]) {
+    if (!item) continue;
+    const key = item.id || `${String(item.person || '').toLowerCase()}|${item.date || ''}|${Number(item.amount || 0)}`;
+    iouMap.set(key, { ...(iouMap.get(key) || {}), ...item });
+  }
+
+  const ruleMap = new Map();
+  for (const r of [...rem.rules, ...loc.rules]) {
+    if (!r) continue;
+    const key = r.id || String(r.name || r.matchText || '').trim().toLowerCase();
+    if (key) ruleMap.set(key, { ...(ruleMap.get(key) || {}), ...r });
+  }
+
+  const remMap = new Map();
+  for (const rm of [...rem.reminders, ...loc.reminders]) {
+    if (!rm) continue;
+    const key = rm.id || `${String(rm.name || '').toLowerCase()}|${rm.date || ''}`;
+    remMap.set(key, { ...(remMap.get(key) || {}), ...rm });
+  }
+
+  const merged = normalizeDb({
+    accounts: [...accById.values()],
+    transactions: [...txMap.values()],
+    ious: [...iouMap.values()],
+    tags: [...new Set([...(rem.tags || []), ...(loc.tags || [])])],
+    rules: [...ruleMap.values()],
+    reminders: [...remMap.values()],
+    categories: [...new Set([...(rem.categories || []), ...(loc.categories || [])])],
+    tagCategoryMap: { ...(rem.tagCategoryMap || {}), ...(loc.tagCategoryMap || {}) },
+    settings: { ...(rem.settings || {}), ...(loc.settings || {}) }
+  });
+  rebuildIousFromTransactions.call(null);
+  return merged;
+}
+
 async function driveApi(url, opts = {}) {
   const headers = driveHeaders(opts.headers || {});
-  if (!headers) throw Error('Google Drive authorization expired. Connect Google Drive again.');
+  if (!headers) throw Error('Google Drive session expired. Click Connect Google Drive to refresh.');
   const res = await fetch(url, { ...opts, headers });
-  if (!res.ok) { let msg = ''; try { let e = await res.json(); msg = e.error?.message || e.error_description || ''; } catch {} throw Error(msg || `Google Drive request failed (${res.status})`); }
+  if (!res.ok) {
+    let msg = '';
+    try { let e = await res.json(); msg = e.error?.message || e.error_description || ''; } catch {}
+    throw Error(msg || `Google Drive request failed (${res.status})`);
+  }
   return res.status === 204 ? null : res.json();
 }
+
 async function ensureDriveFolder() {
   const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
   const found = await driveApi(`https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&fields=files(id,name)&pageSize=5`);
   if (found.files?.[0]?.id) return found.files[0].id;
   const created = await driveApi('https://www.googleapis.com/drive/v3/files?fields=id', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' })
   });
   return created.id;
 }
+
 async function findDriveFile(targetName = DRIVE_FILENAME, folderId = null) {
-  const nameClause = targetName === DRIVE_FILENAME ? `(name='${DRIVE_FILENAME}' or name='${LEGACY_DRIVE_FILENAME}')` : `name='${targetName}'`;
+  const nameClause = targetName === DRIVE_FILENAME
+    ? `(name='${DRIVE_FILENAME}' or name='${LEGACY_DRIVE_FILENAME}')`
+    : `name='${targetName}'`;
   const parentClause = folderId ? ` and '${folderId}' in parents` : '';
   const q = encodeURIComponent(`${nameClause}${parentClause} and trashed=false`);
   const data = await driveApi(`https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&fields=files(id,name,modifiedTime)&pageSize=10`);
   return data.files?.[0] || null;
 }
-async function readDriveFile(file) { const result = await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`); return decryptDb(result); }
+
+async function readDriveFile(file) {
+  const result = await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`);
+  return decryptDb(result);
+}
+
 async function uploadDriveFile(envelope, file = null, filename = DRIVE_FILENAME, folderId = null) {
   const boundary = 'amp_' + crypto.randomUUID().replaceAll('-', '');
   const metaObj = { name: filename, mimeType: 'application/json' };
   if (!file && folderId) metaObj.parents = [folderId];
   const metadata = JSON.stringify(metaObj);
-  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(envelope)}\r\n--${boundary}--`;
-  const url = file ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(file.id)}?uploadType=multipart&fields=id,name,modifiedTime` : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime';
-  const saved = await driveApi(url, { method: file ? 'PATCH' : 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body });
-  if (filename === DRIVE_FILENAME) { driveFileId = saved.id; driveLastModified = saved.modifiedTime || new Date().toISOString(); }
+  const body = `--${boundary}
+Content-Type: application/json; charset=UTF-8
+
+${metadata}
+--${boundary}
+Content-Type: application/json; charset=UTF-8
+
+${JSON.stringify(envelope)}
+--${boundary}--`;
+  const url = file
+    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(file.id)}?uploadType=multipart&fields=id,name,modifiedTime`
+    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime';
+  const saved = await driveApi(url, {
+    method: file ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body
+  });
+  if (filename === DRIVE_FILENAME) {
+    driveFileId = saved.id;
+    driveLastModified = saved.modifiedTime || new Date().toISOString();
+  }
   return saved;
 }
+
 async function updateSingleDriveBackup() {
   if (!driveConnected()) throw Error('Connect Google Drive first.');
   const folderId = await ensureDriveFolder();
@@ -2297,8 +2537,10 @@ async function updateSingleDriveBackup() {
   await uploadDriveFile(envelope, existingBackup, DRIVE_SINGLE_BACKUP_FILENAME, folderId);
   driveConfig.lastBackupAt = new Date().toISOString();
   driveConfig.lastBackupCount = db.transactions.length;
-  saveDriveConfig(); renderSyncStatus();
+  saveDriveConfig();
+  renderSyncStatus();
 }
+
 async function pushDrive(force = false) {
   if (!driveConnected() || driveSyncing || (!force && db.settings?.autoSync === false)) return false;
   driveSyncing = true;
@@ -2308,49 +2550,171 @@ async function pushDrive(force = false) {
     const envelope = await encryptDb();
     await uploadDriveFile(envelope, file, DRIVE_FILENAME, folderId);
     if (db.settings?.backupMode !== 'manual') await updateSingleDriveBackup();
-    recordDriveSync('Uploaded'); renderDriveStatus(); return true;
-  } catch (e) { renderSyncStatus('Sync failed: ' + e.message); throw e; }
-  finally { driveSyncing = false; }
+    recordDriveSync('Uploaded');
+    return true;
+  } catch (e) {
+    renderSyncStatus('Sync failed: ' + e.message);
+    throw e;
+  } finally {
+    driveSyncing = false;
+  }
 }
-async function initializeDriveData() {
-  const folderId = await ensureDriveFolder();
-  const file = await findDriveFile(DRIVE_FILENAME, folderId) || await findDriveFile(DRIVE_FILENAME);
-  if (!file) { if (db.accounts.length || db.transactions.length) await pushDrive(true); return; }
-  driveFileId = file.id; driveLastModified = file.modifiedTime || '';
-  const remote = await readDriveFile(file), localHas = db.accounts.length || db.transactions.length;
-  if (localHas) {
-    const useRemote = await appConfirm('Google Drive data found', 'An encrypted AMP file exists in Google Drive. Load Drive data onto this device, or push this device’s data to Drive?', 'Load Drive Data', false);
-    if (useRemote) { db = normalizeDb(remote); await writeLocalDb(db); render(); }
-    else await pushDrive(true);
-  } else { db = normalizeDb(remote); await writeLocalDb(db); render(); }
-}
-function connectGoogle() {
-  const form = $('#driveForm'); if (!form) return;
-  const values = new FormData(form), clientId = String(values.get('clientId')).trim(), passphrase = String(values.get('passphrase'));
-  if (!clientId.includes('.apps.googleusercontent.com')) return toast('Enter a Google OAuth web client ID.');
-  if (passphrase.length < 12) return toast('Choose a passphrase of at least 12 characters.');
-  if (!window.google?.accounts?.oauth2) return toast('Google sign-in is still loading. Try again in a moment.');
-  driveConfig = { ...driveConfig, clientId }; saveDriveConfig(); drivePassphrase = passphrase;
-  driveTokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: clientId, scope: DRIVE_SCOPE, include_granted_scopes: true,
-    callback: async response => {
-      if (response.error) return toast('Google authorization failed: ' + response.error);
-      driveAccessToken = response.access_token;
-      driveTokenExpiry = Date.now() + (Number(response.expires_in || 3600) - 90) * 1000;
-      try { await initializeDriveData(); recordDriveSync('Connected'); hide(); toast('Google Drive connected'); }
-      catch (e) { toast(e.message); }
-      renderDriveStatus();
+
+async function syncDriveNow(direction = 'bidirectional') {
+  if (!driveConnected()) throw Error('Connect Google Drive first.');
+  if (driveSyncing) return false;
+  driveSyncing = true;
+  try {
+    const folderId = await ensureDriveFolder();
+    const file = await findDriveFile(DRIVE_FILENAME, folderId) || await findDriveFile(DRIVE_FILENAME);
+    if (!file) {
+      const envelope = await encryptDb();
+      await uploadDriveFile(envelope, null, DRIVE_FILENAME, folderId);
+      if (db.settings?.backupMode !== 'manual') {
+        const existingBackup = await findDriveFile(DRIVE_SINGLE_BACKUP_FILENAME, folderId);
+        await uploadDriveFile(envelope, existingBackup, DRIVE_SINGLE_BACKUP_FILENAME, folderId);
+        driveConfig.lastBackupAt = new Date().toISOString();
+        driveConfig.lastBackupCount = db.transactions.length;
+      }
+      recordDriveSync('Uploaded');
+      return true;
     }
-  });
-  driveTokenClient.requestAccessToken({ prompt: 'consent' });
+
+    driveFileId = file.id;
+    driveLastModified = file.modifiedTime || '';
+    const remote = await readDriveFile(file);
+    const localHas = Boolean(db.accounts.length || db.transactions.length);
+
+    if (!localHas) {
+      db = normalizeDb(remote);
+      rebuildIousFromTransactions();
+      await writeLocalDb(db);
+      render();
+      recordDriveSync('Downloaded');
+      return true;
+    }
+
+    // Merge local and remote transactions & accounts so neither side loses transactions
+    db = mergeDbStates(db, remote);
+    rebuildIousFromTransactions();
+    await writeLocalDb(db);
+    render();
+
+    const mergedEnvelope = await encryptDb();
+    await uploadDriveFile(mergedEnvelope, file, DRIVE_FILENAME, folderId);
+    if (db.settings?.backupMode !== 'manual') {
+      const existingBackup = await findDriveFile(DRIVE_SINGLE_BACKUP_FILENAME, folderId);
+      await uploadDriveFile(mergedEnvelope, existingBackup, DRIVE_SINGLE_BACKUP_FILENAME, folderId);
+      driveConfig.lastBackupAt = new Date().toISOString();
+      driveConfig.lastBackupCount = db.transactions.length;
+    }
+    recordDriveSync('Merged & Synced');
+    return true;
+  } catch (e) {
+    renderSyncStatus('Sync failed: ' + e.message);
+    throw e;
+  } finally {
+    driveSyncing = false;
+  }
 }
+
+async function initializeDriveData() {
+  return syncDriveNow('connect');
+}
+
+function connectGoogle(interactivePrompt = '') {
+  const form = $('#driveForm');
+  const clientId = (form ? String(new FormData(form).get('clientId') || '') : String(driveConfig?.clientId || '')).trim();
+  const passphrase = (form ? String(new FormData(form).get('passphrase') || '') : String(drivePassphrase || '')).trim();
+
+  if (!clientId.includes('.apps.googleusercontent.com')) {
+    return toast('Enter a valid Google OAuth web client ID.');
+  }
+  if (passphrase.length < 12) {
+    return toast('Enter your Drive encryption passphrase (at least 12 characters).');
+  }
+  if (!window.google?.accounts?.oauth2) {
+    return toast('Google sign-in is still loading. Try again in a moment.');
+  }
+
+  driveConfig = { ...(driveConfig || {}), clientId };
+  drivePassphrase = passphrase;
+  saveDriveConfig();
+
+  const submitBtn = form?.querySelector('button[type="submit"]');
+  driveConnecting = true;
+  renderSyncStatus();
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Connecting to Google Drive…';
+  }
+
+  const resetConnectUi = () => {
+    driveConnecting = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Connect Google Drive';
+    }
+    renderDriveStatus();
+  };
+
+  try {
+    driveTokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: DRIVE_SCOPE,
+      include_granted_scopes: true,
+      error_callback: err => {
+        resetConnectUi();
+        toast('Google sign-in popup closed or blocked: ' + (err?.message || err?.type || 'Try again'));
+      },
+      callback: async response => {
+        if (response.error) {
+          resetConnectUi();
+          toast('Google authorization failed: ' + response.error);
+          return;
+        }
+        driveAccessToken = response.access_token;
+        driveTokenExpiry = Date.now() + (Number(response.expires_in || 3600) - 90) * 1000;
+        saveDriveConfig();
+        try {
+          await initializeDriveData();
+          resetConnectUi();
+          hide();
+          show('Connected to Google Drive', `<p class="note" style="background:#edf7f1;color:#172b26;border:1px solid #b9dec9">
+            <b>Google Drive is connected and synced!</b><br>
+            Your transactions and accounts are encrypted locally and synced with <b>${DRIVE_FOLDER_NAME}</b> (${Number(db.transactions.length).toLocaleString()} total transactions).
+          </p>
+          <div class="actions"><button type="button" class="btn" id="driveConnectedOkBtn">Continue</button></div>`, false, true);
+          $('#driveConnectedOkBtn')?.addEventListener('click', hide);
+          toast('Connected to Google Drive & synced transactions');
+        } catch (e) {
+          resetConnectUi();
+          toast(e.message);
+        }
+      }
+    });
+    // Use empty prompt by default so Google does not force terms/consent every time once authorized
+    driveTokenClient.requestAccessToken({ prompt: interactivePrompt });
+  } catch (err) {
+    resetConnectUi();
+    toast('Could not start Google sign-in: ' + err.message);
+  }
+}
+
 let syncTimer = null;
 function queueDriveSave() {
   if (!driveAccessToken || db.settings?.autoSync === false) return;
-  if (Date.now() > driveTokenExpiry) { renderSyncStatus('Google authorization expired. Reconnect Drive.'); return; }
+  if (Date.now() > Number(driveTokenExpiry || 0)) {
+    renderSyncStatus('Google session paused. Click Connect Google Drive to sync changes.');
+    return;
+  }
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => { syncTimer = null; pushDrive().catch(e => toast('Drive sync error: ' + e.message)); }, 900);
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    syncDriveNow('auto').catch(e => toast('Drive sync error: ' + e.message));
+  }, 900);
 }
+
 async function pollDrive() {
   if (!driveConnected() || db.settings?.autoSync === false || driveSyncing || syncTimer) return;
   try {
@@ -2358,23 +2722,53 @@ async function pollDrive() {
     const file = await findDriveFile(DRIVE_FILENAME, folderId) || await findDriveFile(DRIVE_FILENAME);
     if (!file || file.modifiedTime === driveLastModified) return;
     const remote = await readDriveFile(file);
-    db = normalizeDb(remote); await writeLocalDb(db);
-    driveLastModified = file.modifiedTime; driveFileId = file.id;
-    recordDriveSync('Downloaded'); render();
+    db = mergeDbStates(db, remote);
+    rebuildIousFromTransactions();
+    await writeLocalDb(db);
+    driveLastModified = file.modifiedTime;
+    driveFileId = file.id;
+    recordDriveSync('Synced');
+    render();
   } catch {}
 }
 
+function maybePromptDriveOnStart() {
+  if (driveStartupPromptShown) return;
+  driveStartupPromptShown = true;
+  if (driveConnected()) {
+    toast('Connected to Google Drive');
+    syncDriveNow('startup').catch(() => {});
+    return;
+  }
+  setTimeout(() => {
+    if (driveConnected() || $('#modal')?.classList.contains('open')) return;
+    show('Connect Google Drive for Sync', `<p class="note">Google Drive is not connected yet. Connect Google Drive to keep your transactions synced and backed up across your laptop and mobile browser/app.</p>
+      <div class="actions">
+        <button type="button" class="btn alt" id="skipDriveStartBtn">Later</button>
+        <button type="button" class="btn" id="openDriveFromStartBtn">Connect Google Drive</button>
+      </div>`, false, true);
+    $('#skipDriveStartBtn')?.addEventListener('click', hide);
+    $('#openDriveFromStartBtn')?.addEventListener('click', () => cloudPanel());
+  }, 600);
+}
+
 function cloudPanel() {
-  show('Sync With Google Drive', `<p class="note">AMP stores one encrypted sync file and updates one single backup file inside the <strong>${DRIVE_FOLDER_NAME}</strong> folder in Google Drive.</p>
+  show('Sync With Google Drive', `<p class="note">AMP merges and syncs your transactions and accounts into <strong>${DRIVE_FOLDER_NAME}</strong> in Google Drive without wiping local or Drive transactions.</p>
     <form id="driveForm" class="form">
       <div class="field full"><label>Google OAuth web client ID</label><input name="clientId" required placeholder="123…apps.googleusercontent.com" value="${esc(driveConfig.clientId || '')}"></div>
-      <div class="field full"><label>Drive encryption passphrase</label><input name="passphrase" type="password" minlength="12" required placeholder="At least 12 characters"></div>
-      <div class="actions field full"><button class="btn">Connect Google Drive</button></div>
+      <div class="field full"><label>Drive encryption passphrase</label><input name="passphrase" type="password" minlength="12" required placeholder="At least 12 characters" value="${esc(drivePassphrase || '')}"></div>
+      <div class="actions field full"><button type="submit" class="btn">Connect Google Drive</button></div>
     </form>
-    ${driveConnected() ? '<div class="actions" style="justify-content:flex-start"><button class="btn alt" id="syncNow">Sync Now</button><button class="btn alt" id="disconnectDrive">Disconnect</button></div>' : ''}`);
-  $('#driveForm').onsubmit = e => { e.preventDefault(); connectGoogle(); };
-  $('#syncNow')?.addEventListener('click', () => pushDrive(true).then(ok => toast(ok ? 'Synced to Google Drive' : 'Sync could not start')).catch(e => toast(e.message)));
-  $('#disconnectDrive')?.addEventListener('click', () => { driveAccessToken = ''; driveTokenExpiry = 0; drivePassphrase = ''; renderDriveStatus(); cloudPanel(); });
+    ${driveConnected() ? '<div class="actions" style="justify-content:flex-start"><button type="button" class="btn alt" id="syncNow">Sync Now</button><button type="button" class="btn alt" id="disconnectDrive">Disconnect</button></div>' : ''}`);
+  $('#driveForm').onsubmit = e => { e.preventDefault(); connectGoogle(''); };
+  $('#syncNow')?.addEventListener('click', () => syncDriveNow('manual').then(ok => toast(ok ? 'Synced to Google Drive' : 'Sync could not start')).catch(e => toast(e.message)));
+  $('#disconnectDrive')?.addEventListener('click', () => {
+    driveAccessToken = '';
+    driveTokenExpiry = 0;
+    if (driveConfig) { driveConfig.accessToken = ''; driveConfig.tokenExpiry = 0; saveDriveConfig(); }
+    renderDriveStatus();
+    cloudPanel();
+  });
 }
 
 /* Backup & History Import (Import lives exclusively in Backup window) */
@@ -2942,7 +3336,7 @@ $('#unlockPasscodeInput')?.addEventListener('keydown', e => { if (e.key === 'Ent
 
 const firstView = location.hash.slice(1);
 if (document.getElementById(firstView)) switchView(firstView);
-loadPersistentDb();
+loadPersistentDb().then(() => maybePromptDriveOnStart());
 setInterval(pollDrive, 20000);
 setInterval(checkDueReminders, 30000);
 document.addEventListener('visibilitychange', () => { if (document.hidden && db.settings?.autoLockOnHide && isAppLockConfigured()) showAppLockScreen(); if (!document.hidden) checkDueReminders(); });
