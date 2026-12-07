@@ -489,6 +489,8 @@ function isIouOrSettlementTx(t) {
   return false;
 }
 
+let commitQueue = Promise.resolve();
+
 function save() {
   cleanupZeroTags();
   render();
@@ -497,10 +499,18 @@ function save() {
     return Promise.resolve(false);
   }
   const snapshot = JSON.parse(JSON.stringify(db));
-  return writeLocalDb(snapshot).then(() => { queueDriveSave(); return true; }).catch(e => {
-    toast('Could not save locally: ' + e.message);
-    return false;
-  });
+  commitQueue = commitQueue
+    .then(() => writeLocalDb(snapshot))
+    .then(() => {
+      try { localStorage.setItem(DB_KEY + ':lastCommitAt', String(Date.now())); } catch {}
+      queueDriveSave();
+      return true;
+    })
+    .catch(e => {
+      toast('Could not save locally: ' + e.message);
+      return false;
+    });
+  return commitQueue;
 }
 
 function toast(s) {
@@ -2424,7 +2434,8 @@ function mergeDbStates(localState, remoteState) {
       accById.set(a.id, { ...a });
       if (nKey) accByName.set(nKey, accById.get(a.id));
     } else {
-      Object.assign(existing, a);
+      const mergedOpening = (existing.opening !== undefined && existing.opening !== null) ? existing.opening : a.opening;
+      Object.assign(existing, a, { opening: mergedOpening });
     }
   }
 
@@ -2468,6 +2479,10 @@ function mergeDbStates(localState, remoteState) {
     mergedTombstones[k] = Math.max(Number(rem.deletedTxIds?.[k] || 0), Number(loc.deletedTxIds?.[k] || 0), Number(v || 0));
   }
 
+  // Ensure every transaction has a valid createdAt/updatedAt timestamp for deterministic ordering
+  for (const t of txMap.values()) {
+    if (!t.createdAt) t.createdAt = Date.now();
+  }
   const finalTransactions = [...txMap.values()].filter(t => {
     const txTs = Number(t?.updatedAt || t?.createdAt || 0);
     const idKey = t?.id ? `id:${String(t.id).trim()}` : '';
