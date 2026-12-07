@@ -1690,15 +1690,32 @@ function settle(x) {
   };
 }
 
+function recordDeletedTxKeys(txList, deletedAt = Date.now()) {
+  db.deletedTxIds ??= {};
+  for (const item of (txList || [])) {
+    if (!item) continue;
+    const keys = new Set();
+    if (item.id) keys.add(`id:${String(item.id).trim()}`);
+    keys.add(txIdentityKey(item));
+    for (const k of keys) {
+      if (k) db.deletedTxIds[k] = Math.max(Number(db.deletedTxIds[k] || 0), Number(deletedAt || Date.now()));
+    }
+  }
+}
+
 async function deleteTx(t) {
   if (!t) return;
   const linked = t.iouRole === 'principal';
   const ok = await appConfirm('Delete Transaction', linked ? 'Delete this IOU principal and all linked settlements?' : `Delete “${t.description || t.category || t.type}”?`, 'Delete', true);
   if (!ok) return;
+  const delTs = Date.now();
   if (linked) {
+    const removed = db.transactions.filter(x => x.iouId === t.iouId);
+    recordDeletedTxKeys(removed, delTs);
     db.transactions = db.transactions.filter(x => x.iouId !== t.iouId);
     db.ious = db.ious.filter(x => x.id !== t.iouId);
   } else {
+    recordDeletedTxKeys([t], delTs);
     db.transactions = db.transactions.filter(x => x.id !== t.id);
     if (t.iouId) recalculateIou(t.iouId);
   }
@@ -2446,16 +2463,34 @@ function mergeDbStates(localState, remoteState) {
     remMap.set(key, { ...(remMap.get(key) || {}), ...rm });
   }
 
+  const mergedTombstones = { ...(rem.deletedTxIds || {}), ...(loc.deletedTxIds || {}) };
+  for (const [k, v] of Object.entries(mergedTombstones)) {
+    mergedTombstones[k] = Math.max(Number(rem.deletedTxIds?.[k] || 0), Number(loc.deletedTxIds?.[k] || 0), Number(v || 0));
+  }
+
+  const finalTransactions = [...txMap.values()].filter(t => {
+    const txTs = Number(t?.updatedAt || t?.createdAt || 0);
+    const idKey = t?.id ? `id:${String(t.id).trim()}` : '';
+    const sigKey = txIdentityKey(t);
+    const delIdTs = idKey ? Number(mergedTombstones[idKey] || 0) : 0;
+    const delSigTs = sigKey ? Number(mergedTombstones[sigKey] || 0) : 0;
+    const maxDelTs = Math.max(delIdTs, delSigTs);
+    if (!maxDelTs) return true;
+    // Keep if the transaction was created/updated strictly after deletion timestamp
+    return txTs > maxDelTs;
+  });
+
   const merged = normalizeDb({
     accounts: [...accById.values()],
-    transactions: [...txMap.values()],
+    transactions: finalTransactions,
     ious: [...iouMap.values()],
     tags: [...new Set([...(rem.tags || []), ...(loc.tags || [])])],
     rules: [...ruleMap.values()],
     reminders: [...remMap.values()],
     categories: [...new Set([...(rem.categories || []), ...(loc.categories || [])])],
     tagCategoryMap: { ...(rem.tagCategoryMap || {}), ...(loc.tagCategoryMap || {}) },
-    settings: { ...(rem.settings || {}), ...(loc.settings || {}) }
+    settings: { ...(rem.settings || {}), ...(loc.settings || {}) },
+    deletedTxIds: mergedTombstones
   });
   rebuildIousFromTransactions.call(null);
   return merged;
