@@ -2241,30 +2241,101 @@ function bindChartHover(canvas) {
 }
 ['dashboardWeekChart', 'dashboardPeriodChart', 'dashboardYearChart', 'cashFlowChart', 'dashboardExpenseDonut', 'dashboardIncomeDonut', 'reportExpenseDonut'].forEach(id => bindChartHover($('#' + id)));
 
-/* Google Drive OAuth & Seamless Cross-Device Sync */
+/* Google Drive OAuth & 15-Minute Active Session Sync */
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file',
       DRIVE_FOLDER_NAME = 'AMP_Finance_Data',
       DRIVE_FILENAME = 'AMP - encrypted finance data.json',
       DRIVE_SINGLE_BACKUP_FILENAME = 'AMP - single latest backup.json',
-      LEGACY_DRIVE_FILENAME = 'Daybook - encrypted finance data.json';
+      LEGACY_DRIVE_FILENAME = 'Daybook - encrypted finance data.json',
+      DRIVE_ACTIVE_SESSION_MS = 15 * 60 * 1000;
 
 let driveFileId = '',
     driveLastModified = '',
     driveSyncing = false,
     driveConnecting = false,
-    driveStartupPromptShown = false;
+    driveStartupPromptShown = false,
+    driveSessionStartedAt = 0,
+    driveLastActivityAt = 0,
+    driveSessionExpiredNotified = false;
 
-// Hydrate cached token & passphrase from driveConfig if still valid
 if (driveConfig?.accessToken && Number(driveConfig?.tokenExpiry || 0) > Date.now() + 30000) {
-  driveAccessToken = driveConfig.accessToken;
-  driveTokenExpiry = Number(driveConfig.tokenExpiry);
+  const savedActivity = Number(driveConfig?.lastActivityAt || 0);
+  if (!savedActivity || (Date.now() - savedActivity) <= DRIVE_ACTIVE_SESSION_MS) {
+    driveAccessToken = driveConfig.accessToken;
+    driveTokenExpiry = Number(driveConfig.tokenExpiry);
+    driveSessionStartedAt = Number(driveConfig?.sessionStartedAt || Date.now());
+    driveLastActivityAt = savedActivity || Date.now();
+  } else {
+    driveConfig.accessToken = '';
+    driveConfig.tokenExpiry = 0;
+  }
 }
 if (!drivePassphrase && driveConfig?.passphrase) {
   drivePassphrase = driveConfig.passphrase;
 }
 
+function touchDriveActivity() {
+  if (!driveAccessToken || Date.now() >= Number(driveTokenExpiry || 0)) return;
+  const now = Date.now();
+  if (driveLastActivityAt && (now - driveLastActivityAt) > DRIVE_ACTIVE_SESSION_MS) {
+    expireDriveSession('Session ended after 15 minutes of inactivity.');
+    return;
+  }
+  driveLastActivityAt = now;
+  if (!driveSessionStartedAt) driveSessionStartedAt = now;
+  driveSessionExpiredNotified = false;
+  saveDriveConfig();
+}
+
+function expireDriveSession(reason = '15-minute sync session expired. Reconnect Google Drive to continue syncing.') {
+  const hadSession = Boolean(driveAccessToken) || Number(driveTokenExpiry || 0) > 0;
+  driveAccessToken = '';
+  driveTokenExpiry = 0;
+  driveSessionStartedAt = 0;
+  driveLastActivityAt = 0;
+  if (driveConfig) {
+    driveConfig.accessToken = '';
+    driveConfig.tokenExpiry = 0;
+    driveConfig.sessionStartedAt = 0;
+    driveConfig.lastActivityAt = 0;
+    saveDriveConfig();
+  }
+  renderDriveStatus();
+  if (hadSession && !driveSessionExpiredNotified) {
+    driveSessionExpiredNotified = true;
+    toast(reason);
+  }
+}
+
+function checkDriveSessionTimeout() {
+  if (!driveAccessToken) return false;
+  const now = Date.now();
+  if (now >= Number(driveTokenExpiry || 0)) {
+    expireDriveSession('Google token expired. Reconnect Google Drive to continue syncing.');
+    return true;
+  }
+  if (driveLastActivityAt && (now - driveLastActivityAt) > DRIVE_ACTIVE_SESSION_MS) {
+    expireDriveSession('15-minute sync session expired. Click Connect Google Drive to resume.');
+    return true;
+  }
+  return false;
+}
+
 function driveConnected() {
-  return Boolean(driveAccessToken) && Date.now() < Number(driveTokenExpiry || 0);
+  if (!driveAccessToken || Date.now() >= Number(driveTokenExpiry || 0)) return false;
+  if (driveLastActivityAt && (Date.now() - driveLastActivityAt) > DRIVE_ACTIVE_SESSION_MS) {
+    return false;
+  }
+  return true;
+}
+
+function formatRemainingSession() {
+  if (!driveConnected()) return '';
+  const base = driveLastActivityAt || Date.now();
+  const remMs = Math.max(0, DRIVE_ACTIVE_SESSION_MS - (Date.now() - base));
+  const mins = Math.floor(remMs / 60000);
+  const secs = Math.floor((remMs % 60000) / 1000);
+  return `${mins}m ${String(secs).padStart(2, '0')}s left in 15m session`;
 }
 
 function renderDriveBanner() {
@@ -2280,15 +2351,17 @@ function renderDriveBanner() {
   if (!banner) return;
   if (driveConnected()) {
     const syncLabel = driveConfig?.lastSyncAt ? `Last synced: ${new Date(driveConfig.lastSyncAt).toLocaleString('en-IN')}` : 'Active sync enabled';
+    const remText = formatRemainingSession();
     banner.style.borderColor = '#b9dec9';
     banner.style.background = '#edf7f1';
     banner.style.color = '#172b26';
-    banner.innerHTML = `<span><b>Connected to Google Drive</b> · ${esc(syncLabel)} · Encrypted sync &amp; backup active</span>
+    banner.innerHTML = `<span><b>Connected to Google Drive</b> · ${esc(syncLabel)} · ${esc(remText)}</span>
       <span style="display:flex;gap:8px;align-items:center">
         <button type="button" class="btn alt small" id="bannerSyncNowBtn">Sync Now</button>
         <button type="button" class="btn alt small" id="bannerDriveSetupBtn">Drive Settings</button>
       </span>`;
     $('#bannerSyncNowBtn')?.addEventListener('click', () => {
+      touchDriveActivity();
       syncDriveNow('manual').catch(err => toast('Sync error: ' + err.message));
     });
     $('#bannerDriveSetupBtn')?.addEventListener('click', () => cloudPanel());
@@ -2296,7 +2369,7 @@ function renderDriveBanner() {
     banner.style.borderColor = '#ebd49d';
     banner.style.background = '#fff9eb';
     banner.style.color = '#59430c';
-    banner.innerHTML = `<span><b>Google Drive not connected</b> · Connect Google Drive to sync transactions across laptop &amp; mobile</span>
+    banner.innerHTML = `<span><b>Google Drive session not active (15m window)</b> · Connect Google Drive to sync transactions across laptop &amp; mobile</span>
       <button type="button" class="btn small" id="bannerConnectDriveBtn">Connect Google Drive</button>`;
     $('#bannerConnectDriveBtn')?.addEventListener('click', () => cloudPanel());
   }
@@ -2316,11 +2389,12 @@ function renderSyncStatus(extra = '') {
   if (!el) return;
   const synced = driveConfig.lastSyncAt ? new Date(driveConfig.lastSyncAt).toLocaleString('en-IN') : 'Never';
   const backups = driveConfig.lastBackupAt ? new Date(driveConfig.lastBackupAt).toLocaleString('en-IN') : 'Never';
+  const remText = formatRemainingSession();
   const stateText = driveConnecting
     ? 'Connecting to Google Drive…'
     : driveConnected()
-      ? 'Connected to Google Drive on this device'
-      : (driveConfig?.clientId ? 'Session paused / expired · click Connect to resume' : 'Not connected on this device');
+      ? `Connected (15m active session · ${remText})`
+      : (driveConfig?.clientId ? '15m session expired / paused · click Connect to resume' : 'Not connected on this device');
   el.innerHTML = '<b>' + esc(stateText) + '</b>'
     + '<div class="rowsub">Last sync: ' + esc(synced) + (driveConfig.lastSyncCount != null ? ' · ' + Number(driveConfig.lastSyncCount).toLocaleString() + ' transactions' : '') + '</div>'
     + '<div class="rowsub">Single Drive backup (' + DRIVE_FOLDER_NAME + '/' + DRIVE_SINGLE_BACKUP_FILENAME + '): ' + esc(backups) + '</div>'
@@ -2332,6 +2406,8 @@ function saveDriveConfig() {
     ...(driveConfig || {}),
     accessToken: driveAccessToken || '',
     tokenExpiry: Number(driveTokenExpiry || 0),
+    sessionStartedAt: Number(driveSessionStartedAt || 0),
+    lastActivityAt: Number(driveLastActivityAt || 0),
     passphrase: drivePassphrase || ''
   };
   localStorage.setItem(DRIVE_KEY, JSON.stringify(driveConfig));
@@ -2346,7 +2422,7 @@ function recordDriveSync(direction) {
 }
 
 function driveHeaders(extra = {}) {
-  if (!driveAccessToken || Date.now() > Number(driveTokenExpiry || 0)) return null;
+  if (checkDriveSessionTimeout() || !driveConnected()) return null;
   return { Authorization: `Bearer ${driveAccessToken}`, ...extra };
 }
 
@@ -2479,7 +2555,6 @@ function mergeDbStates(localState, remoteState) {
     mergedTombstones[k] = Math.max(Number(rem.deletedTxIds?.[k] || 0), Number(loc.deletedTxIds?.[k] || 0), Number(v || 0));
   }
 
-  // Ensure every transaction has a valid createdAt/updatedAt timestamp for deterministic ordering
   for (const t of txMap.values()) {
     if (!t.createdAt) t.createdAt = Date.now();
   }
@@ -2491,7 +2566,6 @@ function mergeDbStates(localState, remoteState) {
     const delSigTs = sigKey ? Number(mergedTombstones[sigKey] || 0) : 0;
     const maxDelTs = Math.max(delIdTs, delSigTs);
     if (!maxDelTs) return true;
-    // Keep if the transaction was created/updated strictly after deletion timestamp
     return txTs > maxDelTs;
   });
 
@@ -2513,7 +2587,7 @@ function mergeDbStates(localState, remoteState) {
 
 async function driveApi(url, opts = {}) {
   const headers = driveHeaders(opts.headers || {});
-  if (!headers) throw Error('Google Drive session expired. Click Connect Google Drive to refresh.');
+  if (!headers) throw Error('15-minute Google Drive sync session expired. Click Connect Google Drive to continue.');
   const res = await fetch(url, { ...opts, headers });
   if (!res.ok) {
     let msg = '';
@@ -2592,7 +2666,8 @@ async function updateSingleDriveBackup() {
 }
 
 async function pushDrive(force = false) {
-  if (!driveConnected() || driveSyncing || (!force && db.settings?.autoSync === false)) return false;
+  if (checkDriveSessionTimeout() || !driveConnected() || driveSyncing || (!force && db.settings?.autoSync === false)) return false;
+  touchDriveActivity();
   driveSyncing = true;
   try {
     const folderId = await ensureDriveFolder();
@@ -2611,8 +2686,9 @@ async function pushDrive(force = false) {
 }
 
 async function syncDriveNow(direction = 'bidirectional') {
-  if (!driveConnected()) throw Error('Connect Google Drive first.');
+  if (checkDriveSessionTimeout() || !driveConnected()) throw Error('15-minute Google Drive sync session is not active. Click Connect Google Drive.');
   if (driveSyncing) return false;
+  touchDriveActivity();
   driveSyncing = true;
   try {
     const folderId = await ensureDriveFolder();
@@ -2644,7 +2720,6 @@ async function syncDriveNow(direction = 'bidirectional') {
       return true;
     }
 
-    // Merge local and remote transactions & accounts so neither side loses transactions
     db = mergeDbStates(db, remote);
     rebuildIousFromTransactions();
     await writeLocalDb(db);
@@ -2723,27 +2798,31 @@ function connectGoogle(interactivePrompt = '') {
           toast('Google authorization failed: ' + response.error);
           return;
         }
+        const now = Date.now();
         driveAccessToken = response.access_token;
-        driveTokenExpiry = Date.now() + (Number(response.expires_in || 3600) - 90) * 1000;
+        const oauthExp = now + (Number(response.expires_in || 3600) - 90) * 1000;
+        driveTokenExpiry = Math.min(oauthExp, now + DRIVE_ACTIVE_SESSION_MS);
+        driveSessionStartedAt = now;
+        driveLastActivityAt = now;
+        driveSessionExpiredNotified = false;
         saveDriveConfig();
         try {
           await initializeDriveData();
           resetConnectUi();
           hide();
           show('Connected to Google Drive', `<p class="note" style="background:#edf7f1;color:#172b26;border:1px solid #b9dec9">
-            <b>Google Drive is connected and synced!</b><br>
-            Your transactions and accounts are encrypted locally and synced with <b>${DRIVE_FOLDER_NAME}</b> (${Number(db.transactions.length).toLocaleString()} total transactions).
+            <b>Google Drive is connected for a 15-minute active sync session!</b><br>
+            Your transactions stay synced across your session (${Number(db.transactions.length).toLocaleString()} transactions) and automatically expire after 15 minutes of inactivity.
           </p>
           <div class="actions"><button type="button" class="btn" id="driveConnectedOkBtn">Continue</button></div>`, false, true);
           $('#driveConnectedOkBtn')?.addEventListener('click', hide);
-          toast('Connected to Google Drive & synced transactions');
+          toast('Connected (15m sync session active)');
         } catch (e) {
           resetConnectUi();
           toast(e.message);
         }
       }
     });
-    // Use empty prompt by default so Google does not force terms/consent every time once authorized
     driveTokenClient.requestAccessToken({ prompt: interactivePrompt });
   } catch (err) {
     resetConnectUi();
@@ -2753,11 +2832,10 @@ function connectGoogle(interactivePrompt = '') {
 
 let syncTimer = null;
 function queueDriveSave() {
+  if (checkDriveSessionTimeout()) return;
   if (!driveAccessToken || db.settings?.autoSync === false) return;
-  if (Date.now() > Number(driveTokenExpiry || 0)) {
-    renderSyncStatus('Google session paused. Click Connect Google Drive to sync changes.');
-    return;
-  }
+  touchDriveActivity();
+  if (!driveConnected()) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
     syncTimer = null;
@@ -2766,11 +2844,15 @@ function queueDriveSave() {
 }
 
 async function pollDrive() {
+  if (checkDriveSessionTimeout()) return;
   if (!driveConnected() || db.settings?.autoSync === false || driveSyncing || syncTimer) return;
   try {
     const folderId = await ensureDriveFolder();
     const file = await findDriveFile(DRIVE_FILENAME, folderId) || await findDriveFile(DRIVE_FILENAME);
-    if (!file || file.modifiedTime === driveLastModified) return;
+    if (!file || file.modifiedTime === driveLastModified) {
+      renderDriveBanner();
+      return;
+    }
     const remote = await readDriveFile(file);
     db = mergeDbStates(db, remote);
     rebuildIousFromTransactions();
@@ -2786,13 +2868,13 @@ function maybePromptDriveOnStart() {
   if (driveStartupPromptShown) return;
   driveStartupPromptShown = true;
   if (driveConnected()) {
-    toast('Connected to Google Drive');
+    toast('Connected to Google Drive (15m session)');
     syncDriveNow('startup').catch(() => {});
     return;
   }
   setTimeout(() => {
     if (driveConnected() || $('#modal')?.classList.contains('open')) return;
-    show('Connect Google Drive for Sync', `<p class="note">Google Drive is not connected yet. Connect Google Drive to keep your transactions synced and backed up across your laptop and mobile browser/app.</p>
+    show('Connect Google Drive for Sync', `<p class="note">Start a 15-minute Google Drive sync session to keep transactions synced across your laptop and mobile browser/app. Sessions automatically expire after 15 minutes.</p>
       <div class="actions">
         <button type="button" class="btn alt" id="skipDriveStartBtn">Later</button>
         <button type="button" class="btn" id="openDriveFromStartBtn">Connect Google Drive</button>
@@ -2803,16 +2885,16 @@ function maybePromptDriveOnStart() {
 }
 
 function cloudPanel() {
-  show('Sync With Google Drive', `<p class="note">AMP merges and syncs your transactions and accounts into <strong>${DRIVE_FOLDER_NAME}</strong> in Google Drive. If this device has stale/corrupted data and you want to pull a clean copy from Drive, clear local data on this device first.</p>
+  show('Sync With Google Drive', `<p class="note">AMP runs a <strong>15-minute active sync session</strong> into <strong>${DRIVE_FOLDER_NAME}</strong> and automatically expires the session after 15 minutes to prevent unintended background overwrites across devices.</p>
     <form id="driveForm" class="form">
       <div class="field full"><label>Google OAuth web client ID</label><input name="clientId" required placeholder="123…apps.googleusercontent.com" value="${esc(driveConfig.clientId || '')}"></div>
       <div class="field full"><label>Drive encryption passphrase</label><input name="passphrase" type="password" minlength="12" required placeholder="At least 12 characters" value="${esc(drivePassphrase || '')}"></div>
-      <div class="actions field full"><button type="submit" class="btn">Connect Google Drive</button></div>
+      <div class="actions field full"><button type="submit" class="btn">Connect Google Drive (15m Session)</button></div>
     </form>
     <div class="actions" style="justify-content:space-between;margin-top:12px">
       <button type="button" class="btn danger small" id="wipeLocalDeviceBtn">Clear Local Data on This Device</button>
       <span style="display:flex;gap:8px;flex-wrap:wrap">
-        ${driveConnected() ? '<button type="button" class="btn alt small" id="syncNow">Sync Now</button><button type="button" class="btn alt small" id="disconnectDrive">Disconnect</button>' : ''}
+        ${driveConnected() ? '<button type="button" class="btn alt small" id="syncNow">Sync Now</button><button type="button" class="btn alt small" id="disconnectDrive">End Session</button>' : ''}
       </span>
     </div>`);
   $('#wipeLocalDeviceBtn')?.addEventListener('click', async () => {
@@ -2822,9 +2904,7 @@ function cloudPanel() {
     try {
       localStorage.removeItem(DB_KEY);
       localStorage.removeItem(DB_KEY + ':lastCommitAt');
-      if (driveConfig) { driveConfig.accessToken = ''; driveConfig.tokenExpiry = 0; saveDriveConfig(); }
-      driveAccessToken = '';
-      driveTokenExpiry = 0;
+      expireDriveSession('');
       if ('indexedDB' in window) {
         await new Promise(res => {
           const req = indexedDB.deleteDatabase(IDB_NAME);
@@ -2840,12 +2920,9 @@ function cloudPanel() {
     cloudPanel();
   });
   $('#driveForm').onsubmit = e => { e.preventDefault(); connectGoogle(''); };
-  $('#syncNow')?.addEventListener('click', () => syncDriveNow('manual').then(ok => toast(ok ? 'Synced to Google Drive' : 'Sync could not start')).catch(e => toast(e.message)));
+  $('#syncNow')?.addEventListener('click', () => { touchDriveActivity(); syncDriveNow('manual').then(ok => toast(ok ? 'Synced to Google Drive' : 'Sync could not start')).catch(e => toast(e.message)); });
   $('#disconnectDrive')?.addEventListener('click', () => {
-    driveAccessToken = '';
-    driveTokenExpiry = 0;
-    if (driveConfig) { driveConfig.accessToken = ''; driveConfig.tokenExpiry = 0; saveDriveConfig(); }
-    renderDriveStatus();
+    expireDriveSession('Google Drive sync session ended');
     cloudPanel();
   });
 }
@@ -3420,3 +3497,12 @@ setInterval(pollDrive, 20000);
 setInterval(checkDueReminders, 30000);
 document.addEventListener('visibilitychange', () => { if (document.hidden && db.settings?.autoLockOnHide && isAppLockConfigured()) showAppLockScreen(); if (!document.hidden) checkDueReminders(); });
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+setInterval(() => {
+  if (checkDriveSessionTimeout()) return;
+  if (driveConnected()) renderDriveBanner();
+}, 15000);
+['pointerdown', 'keydown', 'input'].forEach(ev => {
+  document.addEventListener(ev, () => {
+    if (driveAccessToken) touchDriveActivity();
+  }, { passive: true });
+});

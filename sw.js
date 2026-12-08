@@ -1,4 +1,4 @@
-const C = 'amp-v34';
+const C = 'amp-v36';
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(['./', './index.html', './app.js', './manifest.json', './amp-logo.png']))));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== C).map(k => caches.delete(k))))));
 self.addEventListener('fetch', e => {
