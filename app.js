@@ -2293,6 +2293,7 @@ function expireDriveSession(reason = '15-minute sync session expired. Reconnect 
   driveTokenExpiry = 0;
   driveSessionStartedAt = 0;
   driveLastActivityAt = 0;
+  releaseSingleSessionLock().catch(() => {});
   if (driveConfig) {
     driveConfig.accessToken = '';
     driveConfig.tokenExpiry = 0;
@@ -2492,8 +2493,10 @@ async function encryptDb() { return encryptPayload(db, drivePassphrase); }
 async function decryptDb(envelope) { return decryptPayload(envelope, drivePassphrase); }
 
 function txIdentityKey(t) {
-  if (t?.id) return `id:${String(t.id).trim()}`;
-  return `tx:${String(t?.date || '')}|${Number(t?.amount || 0).toFixed(2)}|${String(t?.type || '')}|${String(t?.description || '').trim().toLowerCase()}|${String(t?.account || '')}`;
+  const acc = String(t?.account || '').trim();
+  const dir = String(t?.direction || '').trim();
+  if (t?.id) return `id:${String(t.id).trim()}|${acc}|${dir}`;
+  return `tx:${String(t?.date || '')}|${Number(t?.amount || 0).toFixed(2)}|${String(t?.type || '')}|${String(t?.description || '').trim().toLowerCase()}|${acc}|${dir}`;
 }
 
 function mergeDbStates(localState, remoteState) {
@@ -2502,7 +2505,7 @@ function mergeDbStates(localState, remoteState) {
 
   const accById = new Map();
   const accByName = new Map();
-  for (const a of [...rem.accounts, ...loc.accounts]) {
+  for (const a of [...loc.accounts, ...rem.accounts]) {
     if (!a) continue;
     const nKey = String(a.name || '').trim().toLowerCase();
     const existing = accById.get(a.id) || (nKey ? accByName.get(nKey) : null);
@@ -2510,8 +2513,7 @@ function mergeDbStates(localState, remoteState) {
       accById.set(a.id, { ...a });
       if (nKey) accByName.set(nKey, accById.get(a.id));
     } else {
-      const mergedOpening = (existing.opening !== undefined && existing.opening !== null) ? existing.opening : a.opening;
-      Object.assign(existing, a, { opening: mergedOpening });
+      Object.assign(existing, a, { opening: a.opening ?? existing.opening });
     }
   }
 
@@ -2583,6 +2585,109 @@ function mergeDbStates(localState, remoteState) {
   });
   rebuildIousFromTransactions.call(null);
   return merged;
+}
+
+const AMP_DEVICE_ID_KEY = 'amp-device-id-v37',
+      AMP_SESSION_ID_KEY = 'amp-session-id-v37',
+      DRIVE_SESSION_LOCK_FILENAME = 'AMP - active session lock.json';
+
+function getAmpDeviceId() {
+  let did = '';
+  try {
+    did = localStorage.getItem(AMP_DEVICE_ID_KEY) || '';
+    if (!did) {
+      did = 'dev-' + (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+      localStorage.setItem(AMP_DEVICE_ID_KEY, did);
+    }
+  } catch {
+    did = 'dev-fallback';
+  }
+  return did;
+}
+
+function getAmpDeviceLabel() {
+  const ua = String(navigator.userAgent || '');
+  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  return isMobile ? 'Mobile Browser/App' : 'Laptop Browser/App';
+}
+
+function getCurrentSessionId() {
+  try {
+    return sessionStorage.getItem(AMP_SESSION_ID_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setCurrentSessionId(sid) {
+  try {
+    if (sid) sessionStorage.setItem(AMP_SESSION_ID_KEY, sid);
+    else sessionStorage.removeItem(AMP_SESSION_ID_KEY);
+  } catch {}
+}
+
+async function acquireSingleSessionLock(folderId) {
+  const now = Date.now();
+  const deviceId = getAmpDeviceId();
+  const deviceLabel = getAmpDeviceLabel();
+  const existingFile = await findDriveFile(DRIVE_SESSION_LOCK_FILENAME, folderId);
+  if (existingFile?.id) {
+    try {
+      const rawLock = await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existingFile.id)}?alt=media`);
+      const expiresAt = Number(rawLock?.expiresAt || 0);
+      const activeDevId = String(rawLock?.deviceId || '');
+      if (expiresAt > now && activeDevId && activeDevId !== deviceId) {
+        const untilStr = new Date(expiresAt).toLocaleTimeString('en-IN');
+        throw Error(`Session active on ${rawLock?.deviceLabel || 'another device'} until ${untilStr}. Close/end that session or wait for it to expire before connecting here.`);
+      }
+    } catch (err) {
+      if (String(err?.message || '').includes('Session active on')) throw err;
+    }
+  }
+  const sid = crypto.randomUUID ? crypto.randomUUID() : `${now}-${Math.random().toString(36).slice(2)}`;
+  setCurrentSessionId(sid);
+  const lockPayload = {
+    sessionId: sid,
+    deviceId,
+    deviceLabel,
+    startedAt: now,
+    lastHeartbeatAt: now,
+    expiresAt: now + DRIVE_ACTIVE_SESSION_MS
+  };
+  const boundary = 'amp_lock_' + crypto.randomUUID().replaceAll('-', '');
+  const metaObj = { name: DRIVE_SESSION_LOCK_FILENAME, mimeType: 'application/json' };
+  if (!existingFile?.id && folderId) metaObj.parents = [folderId];
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metaObj)}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(lockPayload)}\r\n--${boundary}--`;
+  const url = existingFile?.id
+    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFile.id)}?uploadType=multipart&fields=id`
+    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
+  await driveApi(url, {
+    method: existingFile?.id ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body
+  });
+}
+
+async function releaseSingleSessionLock() {
+  if (!driveAccessToken) return;
+  try {
+    const folderId = await ensureDriveFolder();
+    const existingFile = await findDriveFile(DRIVE_SESSION_LOCK_FILENAME, folderId);
+    if (existingFile?.id) {
+      const rawLock = await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existingFile.id)}?alt=media`);
+      if (!rawLock?.deviceId || rawLock.deviceId === getAmpDeviceId()) {
+        const cleared = { ...(rawLock || {}), expiresAt: 0, endedAt: Date.now() };
+        const boundary = 'amp_lock_' + crypto.randomUUID().replaceAll('-', '');
+        const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: DRIVE_SESSION_LOCK_FILENAME, mimeType: 'application/json' })}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(cleared)}\r\n--${boundary}--`;
+        await driveApi(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFile.id)}?uploadType=multipart&fields=id`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+          body
+        });
+      }
+    }
+  } catch {}
+  setCurrentSessionId('');
 }
 
 async function driveApi(url, opts = {}) {
@@ -2671,7 +2776,22 @@ async function pushDrive(force = false) {
   driveSyncing = true;
   try {
     const folderId = await ensureDriveFolder();
+    if (direction === 'connect' || direction === 'manual' || direction === 'push') {
+      await acquireSingleSessionLock(folderId);
+    }
     const file = await findDriveFile(DRIVE_FILENAME, folderId) || await findDriveFile(DRIVE_FILENAME);
+    if (direction === 'push') {
+      const envelope = await encryptDb();
+      await uploadDriveFile(envelope, file, DRIVE_FILENAME, folderId);
+      if (db.settings?.backupMode !== 'manual') {
+        const existingBackup = await findDriveFile(DRIVE_SINGLE_BACKUP_FILENAME, folderId);
+        await uploadDriveFile(envelope, existingBackup, DRIVE_SINGLE_BACKUP_FILENAME, folderId);
+        driveConfig.lastBackupAt = new Date().toISOString();
+        driveConfig.lastBackupCount = db.transactions.length;
+      }
+      recordDriveSync('Pushed Local');
+      return true;
+    }
     const envelope = await encryptDb();
     await uploadDriveFile(envelope, file, DRIVE_FILENAME, folderId);
     if (db.settings?.backupMode !== 'manual') await updateSingleDriveBackup();
@@ -2894,7 +3014,7 @@ function cloudPanel() {
     <div class="actions" style="justify-content:space-between;margin-top:12px">
       <button type="button" class="btn danger small" id="wipeLocalDeviceBtn">Clear Local Data on This Device</button>
       <span style="display:flex;gap:8px;flex-wrap:wrap">
-        ${driveConnected() ? '<button type="button" class="btn alt small" id="syncNow">Sync Now</button><button type="button" class="btn alt small" id="disconnectDrive">End Session</button>' : ''}
+        ${driveConnected() ? '<button type="button" class="btn alt small" id="pushLocalNow">Push Local to Drive</button><button type="button" class="btn alt small" id="syncNow">Sync Now</button><button type="button" class="btn alt small" id="disconnectDrive">End Session</button>' : ''}
       </span>
     </div>`);
   $('#wipeLocalDeviceBtn')?.addEventListener('click', async () => {
@@ -2920,6 +3040,7 @@ function cloudPanel() {
     cloudPanel();
   });
   $('#driveForm').onsubmit = e => { e.preventDefault(); connectGoogle(''); };
+  $('#pushLocalNow')?.addEventListener('click', () => { touchDriveActivity(); syncDriveNow('push').then(ok => toast(ok ? 'Pushed local data to Google Drive' : 'Push could not start')).catch(e => toast(e.message)); });
   $('#syncNow')?.addEventListener('click', () => { touchDriveActivity(); syncDriveNow('manual').then(ok => toast(ok ? 'Synced to Google Drive' : 'Sync could not start')).catch(e => toast(e.message)); });
   $('#disconnectDrive')?.addEventListener('click', () => {
     expireDriveSession('Google Drive sync session ended');
