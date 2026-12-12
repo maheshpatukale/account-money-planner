@@ -2249,7 +2249,7 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file',
       LEGACY_DRIVE_FILENAME = 'Daybook - encrypted finance data.json',
       DRIVE_ACTIVE_SESSION_MS = 15 * 60 * 1000;
 
-let driveFileId = '',
+let driveFileId = driveConfig?.fileId || '',
     driveLastModified = '',
     driveSyncing = false,
     driveConnecting = false,
@@ -2626,6 +2626,106 @@ function setCurrentSessionId(sid) {
   } catch {}
 }
 
+let driveFolderId = driveConfig?.folderId || '',
+    driveBackupFileId = driveConfig?.backupFileId || '',
+    driveLockFileId = driveConfig?.lockFileId || '';
+
+function saveDriveIds() {
+  driveConfig = {
+    ...(driveConfig || {}),
+    folderId: driveFolderId || '',
+    fileId: driveFileId || '',
+    backupFileId: driveBackupFileId || '',
+    lockFileId: driveLockFileId || ''
+  };
+  saveDriveConfig();
+}
+
+async function trashDriveItem(itemId) {
+  if (!itemId) return;
+  try {
+    await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(itemId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: true })
+    });
+  } catch {}
+}
+
+async function ensureDriveFolder() {
+  if (driveFolderId) {
+    try {
+      const check = await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFolderId)}?fields=id,name,trashed`);
+      if (check?.id && !check.trashed) return check.id;
+    } catch {}
+    driveFolderId = '';
+  }
+  const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const found = await driveApi(`https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&orderBy=createdTime asc&fields=files(id,name,createdTime)&pageSize=50`);
+  const folders = found.files || [];
+  if (folders.length > 0) {
+    // Keep oldest canonical folder, auto-trash any empty duplicate folders created earlier
+    const primary = folders[0];
+    driveFolderId = primary.id;
+    saveDriveIds();
+    for (let i = 1; i < folders.length; i++) {
+      const dup = folders[i];
+      try {
+        const cq = encodeURIComponent(`'${dup.id}' in parents and trashed=false`);
+        const children = await driveApi(`https://www.googleapis.com/drive/v3/files?spaces=drive&q=${cq}&fields=files(id)&pageSize=5`);
+        if (!children.files?.length) await trashDriveItem(dup.id);
+      } catch {}
+    }
+    return driveFolderId;
+  }
+  const created = await driveApi('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' })
+  });
+  driveFolderId = created.id;
+  saveDriveIds();
+  return driveFolderId;
+}
+
+async function findDriveFile(targetName = DRIVE_FILENAME, folderId = null) {
+  const cachedId = targetName === DRIVE_FILENAME
+    ? driveFileId
+    : targetName === DRIVE_SINGLE_BACKUP_FILENAME
+      ? driveBackupFileId
+      : targetName === DRIVE_SESSION_LOCK_FILENAME
+        ? driveLockFileId
+        : '';
+
+  if (cachedId) {
+    try {
+      const check = await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(cachedId)}?fields=id,name,modifiedTime,trashed`);
+      if (check?.id && !check.trashed) return check;
+    } catch {}
+  }
+
+  const nameClause = targetName === DRIVE_FILENAME
+    ? `(name='${DRIVE_FILENAME}' or name='${LEGACY_DRIVE_FILENAME}')`
+    : `name='${targetName}'`;
+  const parentClause = folderId ? ` and '${folderId}' in parents` : '';
+  const q = encodeURIComponent(`${nameClause}${parentClause} and trashed=false`);
+  const data = await driveApi(`https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&orderBy=modifiedTime desc&fields=files(id,name,modifiedTime)&pageSize=50`);
+  const matches = data.files || [];
+  if (!matches.length) return null;
+
+  const primary = matches[0];
+  // Auto-trash duplicate copies of the same file so Drive stays at 1 copy per file
+  for (let i = 1; i < matches.length; i++) {
+    await trashDriveItem(matches[i].id);
+  }
+
+  if (targetName === DRIVE_FILENAME) driveFileId = primary.id;
+  else if (targetName === DRIVE_SINGLE_BACKUP_FILENAME) driveBackupFileId = primary.id;
+  else if (targetName === DRIVE_SESSION_LOCK_FILENAME) driveLockFileId = primary.id;
+  saveDriveIds();
+  return primary;
+}
+
 async function acquireSingleSessionLock(folderId) {
   const now = Date.now();
   const deviceId = getAmpDeviceId();
@@ -2654,18 +2754,7 @@ async function acquireSingleSessionLock(folderId) {
     lastHeartbeatAt: now,
     expiresAt: now + DRIVE_ACTIVE_SESSION_MS
   };
-  const boundary = 'amp_lock_' + crypto.randomUUID().replaceAll('-', '');
-  const metaObj = { name: DRIVE_SESSION_LOCK_FILENAME, mimeType: 'application/json' };
-  if (!existingFile?.id && folderId) metaObj.parents = [folderId];
-  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metaObj)}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(lockPayload)}\r\n--${boundary}--`;
-  const url = existingFile?.id
-    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFile.id)}?uploadType=multipart&fields=id`
-    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
-  await driveApi(url, {
-    method: existingFile?.id ? 'PATCH' : 'POST',
-    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-    body
-  });
+  await uploadDriveFile(lockPayload, existingFile, DRIVE_SESSION_LOCK_FILENAME, folderId);
 }
 
 async function releaseSingleSessionLock() {
@@ -2677,13 +2766,7 @@ async function releaseSingleSessionLock() {
       const rawLock = await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existingFile.id)}?alt=media`);
       if (!rawLock?.deviceId || rawLock.deviceId === getAmpDeviceId()) {
         const cleared = { ...(rawLock || {}), expiresAt: 0, endedAt: Date.now() };
-        const boundary = 'amp_lock_' + crypto.randomUUID().replaceAll('-', '');
-        const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: DRIVE_SESSION_LOCK_FILENAME, mimeType: 'application/json' })}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(cleared)}\r\n--${boundary}--`;
-        await driveApi(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFile.id)}?uploadType=multipart&fields=id`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-          body
-        });
+        await uploadDriveFile(cleared, existingFile, DRIVE_SESSION_LOCK_FILENAME, folderId);
       }
     }
   } catch {}
@@ -2702,59 +2785,38 @@ async function driveApi(url, opts = {}) {
   return res.status === 204 ? null : res.json();
 }
 
-async function ensureDriveFolder() {
-  const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-  const found = await driveApi(`https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&fields=files(id,name)&pageSize=5`);
-  if (found.files?.[0]?.id) return found.files[0].id;
-  const created = await driveApi('https://www.googleapis.com/drive/v3/files?fields=id', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' })
-  });
-  return created.id;
-}
-
-async function findDriveFile(targetName = DRIVE_FILENAME, folderId = null) {
-  const nameClause = targetName === DRIVE_FILENAME
-    ? `(name='${DRIVE_FILENAME}' or name='${LEGACY_DRIVE_FILENAME}')`
-    : `name='${targetName}'`;
-  const parentClause = folderId ? ` and '${folderId}' in parents` : '';
-  const q = encodeURIComponent(`${nameClause}${parentClause} and trashed=false`);
-  const data = await driveApi(`https://www.googleapis.com/drive/v3/files?spaces=drive&q=${q}&fields=files(id,name,modifiedTime)&pageSize=10`);
-  return data.files?.[0] || null;
-}
-
 async function readDriveFile(file) {
   const result = await driveApi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`);
   return decryptDb(result);
 }
 
 async function uploadDriveFile(envelope, file = null, filename = DRIVE_FILENAME, folderId = null) {
+  let targetFile = file;
+  if (!targetFile?.id) {
+    targetFile = await findDriveFile(filename, folderId);
+  }
   const boundary = 'amp_' + crypto.randomUUID().replaceAll('-', '');
   const metaObj = { name: filename, mimeType: 'application/json' };
-  if (!file && folderId) metaObj.parents = [folderId];
+  if (!targetFile?.id && folderId) metaObj.parents = [folderId];
   const metadata = JSON.stringify(metaObj);
-  const body = `--${boundary}
-Content-Type: application/json; charset=UTF-8
-
-${metadata}
---${boundary}
-Content-Type: application/json; charset=UTF-8
-
-${JSON.stringify(envelope)}
---${boundary}--`;
-  const url = file
-    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(file.id)}?uploadType=multipart&fields=id,name,modifiedTime`
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(envelope)}\r\n--${boundary}--`;
+  const url = targetFile?.id
+    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(targetFile.id)}?uploadType=multipart&fields=id,name,modifiedTime`
     : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime';
   const saved = await driveApi(url, {
-    method: file ? 'PATCH' : 'POST',
+    method: targetFile?.id ? 'PATCH' : 'POST',
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body
   });
   if (filename === DRIVE_FILENAME) {
     driveFileId = saved.id;
     driveLastModified = saved.modifiedTime || new Date().toISOString();
+  } else if (filename === DRIVE_SINGLE_BACKUP_FILENAME) {
+    driveBackupFileId = saved.id;
+  } else if (filename === DRIVE_SESSION_LOCK_FILENAME) {
+    driveLockFileId = saved.id;
   }
+  saveDriveIds();
   return saved;
 }
 
