@@ -1858,7 +1858,8 @@ async function deleteTx(t) {
     db.ious = db.ious.filter(x => x.id !== t.iouId);
   } else {
     recordDeletedTxKeys([t], delTs);
-    db.transactions = db.transactions.filter(x => x.id !== t.id);
+    const targetKey = txIdentityKey(t);
+    db.transactions = db.transactions.filter(x => txIdentityKey(x) !== targetKey);
     if (t.iouId) recalculateIou(t.iouId);
   }
   if (editingTxId === t.id) editingTxId = null;
@@ -2627,8 +2628,9 @@ async function decryptDb(envelope) { return decryptPayload(envelope, drivePassph
 function txIdentityKey(t) {
   const acc = String(t?.account || '').trim();
   const dir = String(t?.direction || '').trim();
-  if (t?.id) return `id:${String(t.id).trim()}|${acc}|${dir}`;
-  return `tx:${String(t?.date || '')}|${Number(t?.amount || 0).toFixed(2)}|${String(t?.type || '')}|${String(t?.description || '').trim().toLowerCase()}|${acc}|${dir}`;
+  const role = String(t?.iouRole || '').trim();
+  if (t?.id) return `id:${String(t.id).trim()}|${acc}|${dir}|${role}`;
+  return `tx:${String(t?.date || '')}|${Number(t?.amount || 0).toFixed(2)}|${String(t?.type || '')}|${String(t?.description || '').trim().toLowerCase()}|${acc}|${dir}|${role}`;
 }
 
 function mergeDbStates(localState, remoteState) {
@@ -3475,6 +3477,7 @@ document.body.addEventListener('click', e => {
       const nextMemo = pane.querySelector('[name="memo"]').value.trim();
       if (!nextDesc || !(nextAmt > 0) || !nextDate) return toast('Description, Amount, and Date are required');
       const finalCat = nextCat || inferCategoryForTag(nextTags) || (nextType === 'transfer' ? 'Transfers & Card Bills' : '');
+      const prevAmt = Number(t.amount || 0);
       Object.assign(t, {
         type: nextType,
         description: nextDesc,
@@ -3491,10 +3494,26 @@ document.body.addEventListener('click', e => {
         updatedAt: Date.now()
       });
       if (t.source === 'Buxfer' || t.source === 'Reconciliation') {
-        const neg = t.type === 'expense' || (t.type === 'transfer' && t.direction !== 'in' && !t.to);
-        t.sourceAmount = (neg ? -1 : 1) * nextAmt;
+        const prevSign = Number(t.sourceAmount || 0) < 0 ? -1 : 1;
+        const neg = t.type === 'expense' || (t.type === 'transfer' && t.direction === 'out' && !t.to);
+        t.sourceAmount = (t.type === 'transfer' && t.sourceAmount != null && Math.abs(prevAmt - nextAmt) > 0 ? prevSign : (neg ? -1 : 1)) * nextAmt;
+        if (t.type === 'expense') t.sourceAmount = -Math.abs(nextAmt);
+        else if (t.type === 'income' || t.type === 'refund') t.sourceAmount = Math.abs(nextAmt);
         t.sourceDate = fmtDate(nextDate);
         t.sourceAccount = accountName(nextAcc);
+      }
+      if (t.type === 'transfer' && t.id) {
+        db.transactions.forEach(mate => {
+          if (mate !== t && mate.id === t.id && mate.type === 'transfer') {
+            mate.description = nextDesc;
+            mate.date = nextDate;
+            mate.category = nextTags;
+            mate.tags = nextTags;
+            mate.tagCategory = finalCat;
+            mate.status = nextStatus;
+            mate.updatedAt = Date.now();
+          }
+        });
       }
       rebuildIousFromTransactions();
       ensureTagsFromString(nextTags, finalCat);
