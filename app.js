@@ -185,6 +185,49 @@ function cleanupZeroTags() {
   db.tags = db.tags.filter(tg => used.has(String(tg).trim().toLowerCase()) || /^balance\s*settlement$/i.test(String(tg).trim()));
 }
 
+
+function consolidateTransferRecords() {
+  if (!Array.isArray(db.transactions)) return;
+  const byPair = new Map();
+  const nonTr = [];
+  for (const t of db.transactions) {
+    if (t && t.type === 'transfer') {
+      const k = `${String(t.id || '')}|${String(t.date || '')}|${Math.abs(Number(t.amount || 0)).toFixed(2)}|${String(t.description || '').trim()}`;
+      if (!byPair.has(k)) byPair.set(k, []);
+      byPair.get(k).push(t);
+    } else if (t) {
+      nonTr.push(t);
+    }
+  }
+  const mergedTr = [];
+  for (const [, legs] of byPair.entries()) {
+    const outLeg = legs.find(x => x.direction === 'out' || Number(x.sourceAmount) < 0);
+    const inLeg = legs.find(x => x.direction === 'in' || Number(x.sourceAmount) > 0);
+    if (outLeg && inLeg) {
+      const single = { ...outLeg, account: outLeg.account, to: inLeg.account, amount: Math.abs(Number(outLeg.amount || inLeg.amount || 0)), source: 'AMP-Transfer' };
+      delete single.sourceAmount;
+      delete single.direction;
+      mergedTr.push(single);
+    } else {
+      for (const leg of legs) {
+        const amtVal = Math.abs(Number(leg.amount || 0));
+        const isIn = leg.direction === 'in' || (leg.sourceAmount != null && Number(leg.sourceAmount) > 0);
+        const single = {
+          ...leg,
+          account: isIn ? (leg.to || 'acc-no-account') : leg.account,
+          to: isIn ? leg.account : (leg.to || 'acc-no-account'),
+          amount: amtVal,
+          source: 'AMP-Transfer'
+        };
+        delete single.sourceAmount;
+        delete single.direction;
+        mergedTr.push(single);
+      }
+    }
+  }
+  db.transactions = [...nonTr, ...mergedTr].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || Number(b.createdAt || 0) - Number(a.createdAt || 0));
+}
+
 function normalizeDb(d) {
   d.accounts ??= [];
   d.transactions ??= [];
@@ -420,6 +463,7 @@ async function loadPersistentDb() {
       db = legacy;
       if (legacy.accounts.length || legacy.transactions.length || legacy.ious.length) await writeLocalDb(legacy);
     }
+    consolidateTransferRecords();
     const linked = linkImportedIous();
     cleanupZeroTags();
     maskAccountValues = db.settings?.maskBalancesDefault !== false;
@@ -458,21 +502,26 @@ function displayAccountName(i, fallback = '') {
 
 /* Original accounting engine preserved; No Account holds 0 balance as a transfer helper */
 function txAccountDelta(t, accId) {
-  if (!t || !accId || t.account !== accId) return 0;
+  if (!t || !accId) return 0;
   const amt = Number(t.amount) || 0;
+  if (t.type === 'transfer') {
+    let d = 0;
+    if (t.account === accId) d -= amt;
+    if (t.to === accId) d += amt;
+    return d;
+  }
+  if (t.account !== accId) return 0;
   if ((t.source === 'Buxfer' || t.source === 'Reconciliation') && Number.isFinite(Number(t.sourceAmount))) {
     return Number(t.sourceAmount);
   }
   if (t.iouRole === 'repayment' || t.type === 'settlement') return +amt;
   if (t.type === 'income' || t.type === 'refund') return +amt;
   if (t.type === 'expense') return -amt;
-  if (t.type === 'transfer') return t.direction === 'in' ? +amt : -amt;
   return 0;
 }
 function accountImpact(a) {
   if (!a || isNoAccount(a)) return 0;
-  return db.transactions.reduce((s, t) =>
-    s + txAccountDelta(t, a.id) + (t.type === 'transfer' && t.to === a.id ? +Number(t.amount || 0) : 0), 0);
+  return db.transactions.reduce((s, t) => s + txAccountDelta(t, a.id), 0);
 }
 function balance(a) {
   if (!a || isNoAccount(a)) return 0;
@@ -826,15 +875,14 @@ function txInlineEditorMarkup(t) {
 }
 
 function txRow(t, sequence = null) {
-  const mate = t.type === 'transfer' && !t.to && (t.buxferId || t.id)
-    ? db.transactions.find(x => x !== t && x.type === 'transfer' && ((t.buxferId && x.buxferId === t.buxferId) || (t.id && x.id === t.id)) && x.account !== t.account)
-    : null;
-  const transferRoute = t.type === 'transfer'
-    ? (t.to ? 'Transfer → ' + displayAccountName(t.to) : mate ? 'Transfer ' + (t.direction === 'out' ? '→ ' : '← ') + displayAccountName(mate.account) : 'Transfer')
-    : '';
-  const title = String(t.description || '').trim() || transferRoute || t.category || t.type;
+  const title = String(t.description || '').trim() || t.category || t.type;
+  let flowDir = '';
+  if (t.type === 'transfer' && accountFilter) {
+    if (t.account === accountFilter && t.to !== accountFilter) flowDir = 'OUT';
+    else if (t.to === accountFilter && t.account !== accountFilter) flowDir = 'IN';
+  }
   const sign = t.type === 'transfer'
-    ? '⇄'
+    ? (flowDir === 'OUT' ? '−' : flowDir === 'IN' ? '+' : '')
     : (t.source === 'Buxfer' || t.source === 'Reconciliation')
       ? (Number(t.sourceAmount) < 0 ? '−' : Number(t.sourceAmount) > 0 ? '+' : '')
       : t.type === 'expense' ? '−' : t.type === 'income' ? '+' : '';
@@ -849,22 +897,29 @@ function txRow(t, sequence = null) {
     ? ''
     : (catName ? `<span class="badge-cat">${esc(catName)}</span>` : '<span class="badge-uncat">Uncategorized</span>');
   const tagBadges = rawTags.map(tg => `<span class="badge-tag">#${esc(tg)}</span>`).join('');
+  const flowBadge = flowDir ? `<span class="badge-tag">${flowDir}</span>` : '';
   const statusBadges = `${isUntagged ? '<span class="badge-untagged">Untagged</span>' : ''}${isIou ? '<span class="badge-iou">IOU</span>' : ''}`;
   const isEditingHere = editingTxId === t.id;
   const rowClass = isIou ? 'tx-iou-row' : (isUntagged ? 'tx-untagged-row' : (isUncat ? 'tx-uncat-row' : ''));
+
+  const accMeta = t.type === 'transfer'
+    ? `${esc(displayAccountName(t.account))}${t.to ? ' / ' + esc(displayAccountName(t.to)) : ''}`
+    : esc(displayAccountName(t.account, t.account === null ? t.sourceAccount : ''));
+
+  const amtClass = t.type === 'income' ? 'in' : t.type === 'expense' ? 'out' : t.type === 'transfer' ? (flowDir === 'OUT' ? 'out' : flowDir === 'IN' ? 'in' : 'transfer') : '';
 
   return `<div class="tx-list-row${sequence !== null ? ' has-sequence' : ''} ${rowClass}" data-tx-row="${esc(t.id)}">
     ${sequence !== null ? `<span class="tx-sequence">${sequence}</span>` : ''}
     <div class="tx-list-main">
       <b title="${esc(title)}">${esc(title)}</b>
       <div class="muted">
-        <span>${esc(fmtDate(t.date || ''))} · ${esc(displayAccountName(t.account, t.account === null ? t.sourceAccount : ''))}${t.type === 'transfer' ? (t.to ? ' ⇄ ' + esc(displayAccountName(t.to)) : mate ? ' ' + (t.direction === 'out' ? '→ ' : '← ') + esc(displayAccountName(mate.account)) : '') : ''}</span>
-        ${catBadge}${tagBadges}${statusBadges}
+        <span>${esc(fmtDate(t.date || ''))} · ${accMeta}</span>
+        ${flowBadge}${catBadge}${tagBadges}${statusBadges}
         <span>· ${esc(t.status || 'Cleared')}</span>
         ${t.iou ? `<span>· IOU: ${esc(t.iou)}</span>` : ''}
       </div>
     </div>
-    <b class="tx-amount ${t.type === 'income' ? 'in' : t.type === 'expense' ? 'out' : t.type === 'transfer' ? 'transfer' : ''}">${sign}${money(t.amount, account(t.account)?.currency || t.sourceCurrency || 'INR')}</b>
+    <b class="tx-amount ${amtClass}">${sign}${money(t.amount, account(t.account)?.currency || t.sourceCurrency || 'INR')}</b>
     <div class="tx-actions">
       <button type="button" class="btn alt small" data-edit-tx="${esc(t.id)}">${isEditingHere ? 'Close' : 'Edit'}</button>
       <button type="button" class="btn alt small" data-delete-tx="${esc(t.id)}">×</button>
@@ -3780,6 +3835,7 @@ $('#file')?.addEventListener('change', async e => {
       const okImport = await appConfirm('Import JSON Backup', 'Load this JSON backup into AccountMoneyPlanner? Account opening balances and transactions will be loaded directly without synthetic adjustments.', 'Import Backup', false);
       if (!okImport) return;
       db = normalizeDb(incoming);
+      consolidateTransferRecords();
       rebuildIousFromTransactions();
       linkImportedIous();
       extractRulesFromTransactions();
