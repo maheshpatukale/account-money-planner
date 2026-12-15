@@ -1,4 +1,4 @@
-const C = 'amp-v38';
+const C = 'amp-v39';
 const ASSETS = ['./', './index.html', './app.js', './manifest.json', './amp-logo.png'];
 
 self.addEventListener('install', e => {

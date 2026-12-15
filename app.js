@@ -317,8 +317,8 @@ function canonicalIouKey(t) {
     return 'Loan From Prashant';
   }
 
-  // Consolidate Lent to Arati (₹5,000) & Repayment from Arati (₹5,000)
-  if (!iouRaw && (desc.toLowerCase().includes('lent to arati') || desc.toLowerCase().includes('repayment from arati'))) {
+  // Consolidate Nov 2026 Arati ₹5,000 lent + ₹5,000 settlement (whether iou field is blank or 'Arati')
+  if ((desc.toLowerCase().includes('lent to arati') || desc.toLowerCase().includes('repayment from arati') || /^balance\s*settlement\s*-\s*arati$/i.test(desc)) && String(t?.date || '').startsWith('2026-11')) {
     return 'Arati (Nov 2026)';
   }
 
@@ -826,12 +826,13 @@ function txInlineEditorMarkup(t) {
 }
 
 function txRow(t, sequence = null) {
-  const mate = t.type === 'transfer' && !t.to && t.buxferId
-    ? db.transactions.find(x => x !== t && x.type === 'transfer' && x.buxferId === t.buxferId && x.account !== t.account)
+  const mate = t.type === 'transfer' && !t.to && (t.buxferId || t.id)
+    ? db.transactions.find(x => x !== t && x.type === 'transfer' && ((t.buxferId && x.buxferId === t.buxferId) || (t.id && x.id === t.id)) && x.account !== t.account)
     : null;
-  const title = t.type === 'transfer'
+  const transferRoute = t.type === 'transfer'
     ? (t.to ? 'Transfer → ' + displayAccountName(t.to) : mate ? 'Transfer ' + (t.direction === 'out' ? '→ ' : '← ') + displayAccountName(mate.account) : 'Transfer')
-    : (t.description || t.category || t.type);
+    : '';
+  const title = String(t.description || '').trim() || transferRoute || t.category || t.type;
   const sign = t.type === 'transfer'
     ? '⇄'
     : (t.source === 'Buxfer' || t.source === 'Reconciliation')
@@ -841,10 +842,10 @@ function txRow(t, sequence = null) {
   const rawTags = String(t.tags || t.category || '').split(',').map(x => x.trim()).filter(Boolean);
   const catName = String(t.tagCategory || '').trim();
   const isIou = isIouOrSettlementTx(t);
-  const isUntagged = !isIou && t.type !== 'transfer' && rawTags.length === 0;
-  const isUncat = !isIou && t.type !== 'transfer' && !catName;
+  const isUntagged = !isIou && rawTags.length === 0;
+  const isUncat = !isIou && !catName;
 
-  const catBadge = isIou || t.type === 'transfer'
+  const catBadge = isIou
     ? ''
     : (catName ? `<span class="badge-cat">${esc(catName)}</span>` : '<span class="badge-uncat">Uncategorized</span>');
   const tagBadges = rawTags.map(tg => `<span class="badge-tag">#${esc(tg)}</span>`).join('');
@@ -1387,8 +1388,8 @@ function transactionForm(t = null) {
       const rowTo = '';
       const rowAmt = Number(tr.querySelector('[name="bAmt"]').value);
       const rowDate = tr.querySelector('[name="bDate"]').value || today();
-      const rowCat = rowType === 'transfer' ? '' : tr.querySelector('[name="bCat"]').value.trim();
-      const rowTags = rowType === 'transfer' ? '' : tr.querySelector('[name="bTags"]').value.trim();
+      const rowCat = tr.querySelector('[name="bCat"]').value.trim();
+      const rowTags = tr.querySelector('[name="bTags"]').value.trim();
       if (!rowDesc && !(rowAmt > 0)) continue;
       if (!rowDesc || !(rowAmt > 0) || !rowAcc) {
         return toast('Each filled line needs Description, Amount (> 0), and Account');
@@ -1396,7 +1397,7 @@ function transactionForm(t = null) {
       if (rowType === 'transfer' && (!rowTo || rowTo === rowAcc)) {
         return toast('Transfer line needs two different accounts');
       }
-      const finalCat = rowCat || inferCategoryForTag(rowTags);
+      const finalCat = rowCat || inferCategoryForTag(rowTags) || (rowType === 'transfer' ? 'Transfers & Card Bills' : '');
       ensureTagsFromString(rowTags, finalCat);
       db.transactions.push({
         id: id(),
@@ -1483,8 +1484,8 @@ function transactionForm(t = null) {
   form.onsubmit = e => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const tagVal = mode === 'transfer' ? '' : String(f.get('category') || '').trim();
-    const catVal = mode === 'transfer' ? '' : (String(f.get('tagCategory') || '').trim() || inferCategoryForTag(tagVal));
+    const tagVal = String(f.get('category') || '').trim();
+    const catVal = String(f.get('tagCategory') || '').trim() || inferCategoryForTag(tagVal) || (mode === 'transfer' ? 'Transfers & Card Bills' : '');
     const accVal = String(f.get('account') || '');
     if (!accVal) return toast('Please choose an account');
     const v = {
@@ -1530,9 +1531,13 @@ function setTxMode(v) {
   mode = v;
   document.querySelectorAll('[data-mode]').forEach(b => b.className = `btn ${b.dataset.mode === mode ? '' : 'alt'}`);
   $('#toWrap').style.display = mode === 'transfer' ? 'flex' : 'none';
-  $('#categoryWrap').style.display = mode === 'transfer' ? 'none' : 'flex';
-  $('#catSelectWrap').style.display = mode === 'transfer' ? 'none' : 'flex';
+  $('#categoryWrap').style.display = 'flex';
+  $('#catSelectWrap').style.display = 'flex';
   $('#accountLabel').textContent = mode === 'transfer' ? 'From account' : 'Account';
+  const catSel = $('#txForm')?.elements?.namedItem('tagCategory');
+  if (mode === 'transfer' && catSel && !catSel.value) {
+    catSel.value = 'Transfers & Card Bills';
+  }
 }
 
 /* IOUs & Balance Settlements */
@@ -1579,17 +1584,144 @@ function iouDetails(x) {
   recalculateIou(x.id);
   const linked = db.transactions.filter(t => t.iouId === x.id).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   const items = linked.length ? linked.map(t => `<div class="row">
-    <div class="rowmain"><div class="rowtitle">${esc(t.description || t.originalType || t.type)}</div><div class="rowsub">${esc(fmtDate(t.date))} · ${t.iouRole === 'repayment' ? 'Balance Settlement' : 'Principal'} · ${esc(accountName(t.account))}${t.iou ? ' · IOU: ' + esc(t.iou) : ''}</div></div>
-    <b class="amount ${t.iouRole === 'repayment' ? 'in' : ''}">${money(t.amount, account(x.account)?.currency)}</b>
+    <div class="rowmain">
+      <div class="rowtitle">${esc(t.description || t.originalType || t.type)}</div>
+      <div class="rowsub">${esc(fmtDate(t.date))} · ${t.iouRole === 'repayment' ? 'Balance Settlement' : 'Principal'} · ${esc(accountName(t.account))}${t.iou ? ' · IOU: ' + esc(t.iou) : ''}</div>
+    </div>
+    <b class="amount ${t.iouRole === 'repayment' ? 'in' : ''}">${money(t.amount, account(t.account || x.account)?.currency)}</b>
+    <button type="button" class="btn alt small" data-edit-iou-tx="${esc(t.id)}" data-parent-iou="${esc(x.id)}">Edit</button>
   </div>`).join('') : '<div class="empty">No linked transactions found.</div>';
   const settled = Number(x.settledAmount ?? (Number(x.amount || 0) - Number(x.remaining || 0)));
   show('IOU Details', `<div class="card" style="box-shadow:none;margin-bottom:12px">
-    <div class="account-top"><b>${esc(x.person)}</b><span class="tag">${esc(x.helpType || (x.direction === 'lent' ? 'Owe me' : 'I owe'))}</span></div>
+    <div class="account-top">
+      <b>${esc(x.person)}</b>
+      <span style="display:flex;gap:6px;align-items:center">
+        <span class="tag">${esc(x.helpType || (x.direction === 'lent' ? 'Owe me' : 'I owe'))}</span>
+        <button type="button" class="btn danger small" data-review-delete-iou="${esc(x.id)}">Delete IOU</button>
+      </span>
+    </div>
     ${x.description ? `<div class="rowsub">Description: ${esc(x.description)}</div>` : ''}
     <div class="rowsub">Original amount ${money(x.amount, account(x.account)?.currency)} · Settled amount ${money(settled, account(x.account)?.currency)} · Remaining ${money(x.remaining, account(x.account)?.currency)}</div>
   </div>
   <div class="cardhead"><h3 style="margin:0;font-size:13px">Related Transactions</h3>${Number(x.remaining) > 0 ? `<button class="btn small" data-settle-iou="${x.id}">＋ Record Balance Settlement</button>` : ''}</div>
   <div class="list">${items}</div>`);
+}
+
+function editIouLinkedTxModal(txId, parentIouId) {
+  const t = db.transactions.find(item => item.id === txId);
+  const parentIou = db.ious.find(item => item.id === parentIouId);
+  if (!t) return;
+  show('Edit IOU Transaction', `<form class="form" id="editIouTxForm">
+    <div class="field full"><label>Description</label><input name="description" required value="${esc(t.description || '')}"></div>
+    <div class="field"><label>Amount</label><input name="amount" type="number" step="0.01" min="0.01" required value="${esc(t.amount ?? '')}"></div>
+    <div class="field"><label>Date</label><input name="date" type="date" required value="${esc(t.date || '')}"></div>
+    <div class="field"><label>Account</label><select name="account">${options(t.account, true)}</select></div>
+    <div class="field"><label>Role</label><select name="iouRole"><option value="principal" ${t.iouRole === 'principal' ? 'selected' : ''}>Principal</option><option value="repayment" ${t.iouRole === 'repayment' ? 'selected' : ''}>Balance Settlement</option></select></div>
+    <div class="field"><label>IOU Label / Reference</label><input name="iou" value="${esc(t.iou || '')}"></div>
+    <div class="field"><label>Status</label><input name="status" value="${esc(t.status || 'Cleared')}"></div>
+    <div class="field full"><label>Memo</label><input name="memo" value="${esc(t.memo || '')}"></div>
+    <div class="actions field full">
+      <button type="button" class="btn alt" id="cancelEditIouTxBtn">Back to IOU</button>
+      <button type="submit" class="btn">Save Transaction</button>
+    </div>
+  </form>`);
+  $('#cancelEditIouTxBtn').onclick = () => parentIou ? iouDetails(parentIou) : hide();
+  $('#editIouTxForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const nextDesc = String(f.get('description') || '').trim();
+    const nextAmt = Number(f.get('amount'));
+    const nextDate = String(f.get('date') || '').trim();
+    const nextAcc = String(f.get('account') || '');
+    const nextRole = String(f.get('iouRole') || t.iouRole || 'principal');
+    const nextIou = String(f.get('iou') || '').trim();
+    const nextStatus = String(f.get('status') || 'Cleared').trim() || 'Cleared';
+    const nextMemo = String(f.get('memo') || '').trim();
+    if (!nextDesc || !(nextAmt > 0) || !nextDate) return toast('Description, Amount, and Date are required');
+    t.description = nextDesc;
+    t.amount = nextAmt;
+    t.date = nextDate;
+    t.account = nextAcc;
+    t.iouRole = nextRole;
+    t.type = nextRole === 'repayment' ? 'settlement' : (parentIou?.direction === 'borrowed' ? 'income' : 'expense');
+    t.iou = nextIou;
+    t.status = nextStatus;
+    t.memo = nextMemo;
+    t.updatedAt = Date.now();
+    if (t.source === 'Buxfer' || t.source === 'Reconciliation') {
+      const isInflow = nextRole === 'repayment' ? (parentIou?.direction !== 'borrowed') : (parentIou?.direction === 'borrowed');
+      t.sourceAmount = (isInflow ? 1 : -1) * nextAmt;
+    }
+    rebuildIousFromTransactions();
+    await save();
+    toast('IOU transaction updated');
+    const refreshed = db.ious.find(item => item.id === parentIouId) || db.ious.find(item => item.person.toLowerCase() === canonicalIouKey(t).toLowerCase());
+    if (refreshed) iouDetails(refreshed);
+    else hide();
+  };
+}
+
+function reviewDeleteIouModal(iouId) {
+  const x = db.ious.find(item => item.id === iouId);
+  if (!x) return;
+  recalculateIou(x.id);
+  const linked = db.transactions.filter(t => t.iouId === x.id).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+  // Calculate exact account balance impact when these linked transactions are removed
+  const accImpactMap = new Map();
+  for (const t of linked) {
+    if (!t.account) continue;
+    const delta = txAccountDelta(t, t.account);
+    accImpactMap.set(t.account, (accImpactMap.get(t.account) || 0) + delta);
+  }
+
+  const accPreviewRows = [...accImpactMap.entries()].map(([accId, netTxDelta]) => {
+    const accObj = account(accId);
+    if (!accObj || isNoAccount(accObj)) return '';
+    const curBal = balance(accObj);
+    const afterBal = Number((curBal - netTxDelta).toFixed(2));
+    const adj = Number((-netTxDelta).toFixed(2));
+    return `<div class="row">
+      <div class="rowmain">
+        <div class="rowtitle">${esc(accObj.name)}</div>
+        <div class="rowsub">Current: ${money(curBal, accObj.currency)} → After Deletion: <b>${money(afterBal, accObj.currency)}</b></div>
+      </div>
+      <b class="amount ${adj >= 0 ? 'in' : 'out'}">${adj >= 0 ? '+' : '−'}${money(Math.abs(adj), accObj.currency)}</b>
+    </div>`;
+  }).filter(Boolean).join('') || '<div class="muted">No active account balance changes.</div>';
+
+  const txReviewRows = linked.map(t => `<div class="row">
+    <div class="rowmain">
+      <div class="rowtitle">${esc(t.description || t.type)}</div>
+      <div class="rowsub">${esc(fmtDate(t.date))} · ${t.iouRole === 'repayment' ? 'Balance Settlement' : 'Principal'} · ${esc(accountName(t.account))}</div>
+    </div>
+    <b class="amount">${money(t.amount, account(t.account)?.currency)}</b>
+  </div>`).join('') || '<div class="empty">No linked transactions.</div>';
+
+  show('Review Before Deleting IOU', `
+    <p class="note" style="background:#fff6f5;color:#7a271f;border:1px solid #f2c7c2">
+      Review all linked transactions for <b>${esc(x.person)}</b> below. Confirming will delete this IOU and all <b>${linked.length}</b> linked transaction(s), automatically adjusting the affected account balances as shown.
+    </p>
+    <div class="section-title">Account Balance Adjustments Upon Deletion</div>
+    <div class="list" style="margin-bottom:12px">${accPreviewRows}</div>
+    <div class="section-title">Linked Transactions to Be Deleted (${linked.length})</div>
+    <div class="list" style="max-height:220px;overflow:auto;margin-bottom:12px">${txReviewRows}</div>
+    <div class="actions">
+      <button type="button" class="btn alt" id="cancelDeleteIouBtn">Cancel</button>
+      <button type="button" class="btn danger" id="confirmDeleteIouBtn">Confirm Delete &amp; Adjust Accounts</button>
+    </div>
+  `, true);
+
+  $('#cancelDeleteIouBtn').onclick = () => iouDetails(x);
+  $('#confirmDeleteIouBtn').onclick = async () => {
+    const delTs = Date.now();
+    recordDeletedTxKeys(linked, delTs);
+    db.transactions = db.transactions.filter(t => t.iouId !== x.id);
+    db.ious = db.ious.filter(item => item.id !== x.id);
+    await save();
+    hide();
+    toast(`Deleted IOU “${x.person}” and adjusted account balances`);
+  };
 }
 
 function iouForm() {
@@ -3252,15 +3384,18 @@ function setMobileDrawer(open) {
   $('#sidebar')?.classList.toggle('open', open);
   $('#drawerBackdrop')?.classList.toggle('open', open);
 }
-function switchView(viewId) {
+function switchView(viewId, preserveScroll = false) {
   const section = document.getElementById(viewId);
   if (!section) return;
+  const alreadyActive = section.classList.contains('view-active');
   document.querySelectorAll('.content > .section').forEach(x => x.classList.toggle('view-active', x === section));
   document.querySelectorAll('.sidenav [data-view]').forEach(x => x.classList.toggle('active', x.dataset.view === viewId));
   document.querySelectorAll('.mobile-nav [data-view]').forEach(x => x.classList.toggle('active', x.dataset.view === viewId));
   setMobileDrawer(false);
   history.replaceState(null, '', '#' + viewId);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (!preserveScroll && !alreadyActive) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   if (viewId === 'iousSection') renderIous();
   if (viewId === 'remindersSection') renderReminders();
   if (viewId === 'reportsSection') renderReports();
@@ -3280,11 +3415,18 @@ $('#pageSize')?.addEventListener('change', e => { txPageSize = Number(e.target.v
 $('#tagPageSize')?.addEventListener('change', e => { tagPageSize = Number(e.target.value) || 50; tagPage = 0; renderTags(); });
 $('#rulePageSize')?.addEventListener('change', e => { rulePageSize = Number(e.target.value) || 50; rulePage = 0; renderRules(); });
 
+function toggleInlineTxEditor(txId) {
+  editingTxId = editingTxId === txId ? null : txId;
+  if ($('#overview')?.classList.contains('view-active')) renderDashboard();
+  if ($('#transactionsSection')?.classList.contains('view-active')) renderAllTransactions();
+}
+
 document.body.addEventListener('dblclick', e => {
   const row = e.target.closest('[data-tx-row]');
-  if (!row || e.target.closest('.tx-inline-editor') || e.target.closest('button')) return;
+  if (!row || e.target.closest('.tx-inline-editor') || e.target.closest('button') || e.target.closest('input') || e.target.closest('select')) return;
   editingTxId = row.dataset.txRow;
-  renderAllTransactions();
+  if ($('#overview')?.classList.contains('view-active')) renderDashboard();
+  if ($('#transactionsSection')?.classList.contains('view-active')) renderAllTransactions();
 });
 
 document.body.addEventListener('click', e => {
@@ -3326,21 +3468,35 @@ document.body.addEventListener('click', e => {
       const nextDate = pane.querySelector('[name="date"]').value;
       const nextAcc = pane.querySelector('[name="account"]').value;
       const nextTo = nextType === 'transfer' ? (pane.querySelector('[name="to"]').value || null) : null;
-      const nextCat = nextType === 'transfer' ? '' : pane.querySelector('[name="tagCategory"]').value.trim();
-      const nextTags = nextType === 'transfer' ? '' : pane.querySelector('[name="tags"]').value.trim();
+      const nextCat = pane.querySelector('[name="tagCategory"]').value.trim();
+      const nextTags = pane.querySelector('[name="tags"]').value.trim();
       const nextStatus = pane.querySelector('[name="status"]').value.trim() || 'Cleared';
       const nextIou = pane.querySelector('[name="iou"]').value.trim();
       const nextMemo = pane.querySelector('[name="memo"]').value.trim();
       if (!nextDesc || !(nextAmt > 0) || !nextDate) return toast('Description, Amount, and Date are required');
-      const finalCat = nextCat || inferCategoryForTag(nextTags);
-      Object.assign(t, { type: nextType, description: nextDesc, amount: nextAmt, date: nextDate, account: nextAcc, to: nextTo, category: nextTags, tags: nextTags, tagCategory: finalCat, status: nextStatus, iou: nextIou, memo: nextMemo });
-      if (t.source === 'Buxfer') {
-        const neg = t.type === 'expense' || (t.type === 'transfer' && t.direction === 'out');
+      const finalCat = nextCat || inferCategoryForTag(nextTags) || (nextType === 'transfer' ? 'Transfers & Card Bills' : '');
+      Object.assign(t, {
+        type: nextType,
+        description: nextDesc,
+        amount: nextAmt,
+        date: nextDate,
+        account: nextAcc,
+        to: nextTo,
+        category: nextTags,
+        tags: nextTags,
+        tagCategory: finalCat,
+        status: nextStatus,
+        iou: nextIou,
+        memo: nextMemo,
+        updatedAt: Date.now()
+      });
+      if (t.source === 'Buxfer' || t.source === 'Reconciliation') {
+        const neg = t.type === 'expense' || (t.type === 'transfer' && t.direction !== 'in' && !t.to);
         t.sourceAmount = (neg ? -1 : 1) * nextAmt;
         t.sourceDate = fmtDate(nextDate);
         t.sourceAccount = accountName(nextAcc);
       }
-      if (t.iouId) recalculateIou(t.iouId);
+      rebuildIousFromTransactions();
       ensureTagsFromString(nextTags, finalCat);
       editingTxId = null;
       save();
@@ -3349,13 +3505,21 @@ document.body.addEventListener('click', e => {
     return;
   }
   const inlineCancel = e.target.closest('[data-inline-cancel]');
-  if (inlineCancel) { editingTxId = null; renderAllTransactions(); return; }
+  if (inlineCancel) {
+    editingTxId = null;
+    if ($('#overview')?.classList.contains('view-active')) renderDashboard();
+    if ($('#transactionsSection')?.classList.contains('view-active')) renderAllTransactions();
+    return;
+  }
 
   const et = e.target.closest('[data-edit-tx]');
   if (et) {
-    editingTxId = editingTxId === et.dataset.editTx ? null : et.dataset.editTx;
-    switchView('transactionsSection');
-    renderAllTransactions();
+    toggleInlineTxEditor(et.dataset.editTx);
+    return;
+  }
+  const clickedTxRow = e.target.closest('[data-tx-row]');
+  if (clickedTxRow && !e.target.closest('.tx-inline-editor') && !e.target.closest('button') && !e.target.closest('input') && !e.target.closest('select')) {
+    toggleInlineTxEditor(clickedTxRow.dataset.txRow);
     return;
   }
 
@@ -3399,6 +3563,10 @@ document.body.addEventListener('click', e => {
 
   let settleButton = e.target.closest('[data-settle-iou]');
   if (settleButton) { const debt = db.ious.find(x => x.id === settleButton.dataset.settleIou); if (debt) settle(debt); return; }
+  const editIouTxBtn = e.target.closest('[data-edit-iou-tx]');
+  if (editIouTxBtn) { editIouLinkedTxModal(editIouTxBtn.dataset.editIouTx, editIouTxBtn.dataset.parentIou); return; }
+  const reviewDelIouBtn = e.target.closest('[data-review-delete-iou]');
+  if (reviewDelIouBtn) { reviewDeleteIouModal(reviewDelIouBtn.dataset.reviewDeleteIou); return; }
   if (e.target.closest('#enableNotifications')) {
     if (!('Notification' in window)) return toast('This browser does not support notifications.');
     Notification.requestPermission().then(x => toast(x === 'granted' ? 'Browser reminders enabled' : 'Notification permission was not granted'));
