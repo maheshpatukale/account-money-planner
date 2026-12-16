@@ -1408,9 +1408,9 @@ function transactionForm(t = null) {
         const infCat = past.tagCategory || inferCategoryForTag(pastTag);
         if (infCat) catSel.value = infCat;
       } else {
+        aSel.value = '';
         const rule = matchRuleForText(dIn.value);
         if (rule) {
-          if (rule.account && [...aSel.options].some(o => o.value === rule.account)) aSel.value = rule.account;
           const rTag = rule.category || rule.tags || '';
           if (rTag && !tg.value.trim()) tg.value = rTag;
           const rCat = rule.tagCategory || inferCategoryForTag(rTag);
@@ -1510,13 +1510,16 @@ function transactionForm(t = null) {
 
   desc.addEventListener('input', () => {
     suggestions.innerHTML = descriptionSuggestionRows(desc.value);
-    const rule = matchRuleForText(desc.value);
-    if (rule) {
-      if (rule.account && [...accSel.options].some(o => o.value === rule.account)) accSel.value = rule.account;
-      const rTag = rule.category || rule.tags || '';
-      if (rTag && !catIn.value.trim()) catIn.value = rTag;
-      const rCat = rule.tagCategory || inferCategoryForTag(rTag);
-      if (rCat && !catSel.value) catSel.value = rCat;
+    const past = findPastByDescription(desc.value);
+    if (!past) {
+      accSel.value = '';
+      const rule = matchRuleForText(desc.value);
+      if (rule) {
+        const rTag = rule.category || rule.tags || '';
+        if (rTag && !catIn.value.trim()) catIn.value = rTag;
+        const rCat = rule.tagCategory || inferCategoryForTag(rTag);
+        if (rCat) catSel.value = rCat;
+      }
     }
   });
   desc.addEventListener('focus', () => suggestions.innerHTML = descriptionSuggestionRows(desc.value));
@@ -1919,8 +1922,7 @@ async function deleteTx(t) {
     db.ious = db.ious.filter(x => x.id !== t.iouId);
   } else {
     recordDeletedTxKeys([t], delTs);
-    const targetKey = txIdentityKey(t);
-    db.transactions = db.transactions.filter(x => txIdentityKey(x) !== targetKey);
+    db.transactions = db.transactions.filter(x => x !== t);
     if (t.iouId) recalculateIou(t.iouId);
   }
   if (editingTxId === t.id) editingTxId = null;
@@ -2690,7 +2692,7 @@ function txIdentityKey(t) {
   const acc = String(t?.account || '').trim();
   const dir = String(t?.direction || '').trim();
   const role = String(t?.iouRole || '').trim();
-  if (t?.id) return `id:${String(t.id).trim()}|${acc}|${dir}|${role}`;
+  if (t?.id) return `id:${String(t.id).trim()}|${String(t.createdAt || '')}|${acc}|${dir}|${role}`;
   return `tx:${String(t?.date || '')}|${Number(t?.amount || 0).toFixed(2)}|${String(t?.type || '')}|${String(t?.description || '').trim().toLowerCase()}|${acc}|${dir}|${role}`;
 }
 
@@ -3563,19 +3565,7 @@ document.body.addEventListener('click', e => {
         t.sourceDate = fmtDate(nextDate);
         t.sourceAccount = accountName(nextAcc);
       }
-      if (t.type === 'transfer' && t.id) {
-        db.transactions.forEach(mate => {
-          if (mate !== t && mate.id === t.id && mate.type === 'transfer') {
-            mate.description = nextDesc;
-            mate.date = nextDate;
-            mate.category = nextTags;
-            mate.tags = nextTags;
-            mate.tagCategory = finalCat;
-            mate.status = nextStatus;
-            mate.updatedAt = Date.now();
-          }
-        });
-      }
+      // Update ONLY this exact transaction `t` in place; never clone or add a second transaction.
       rebuildIousFromTransactions();
       ensureTagsFromString(nextTags, finalCat);
       editingTxId = null;
